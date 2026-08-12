@@ -1,7 +1,7 @@
 # 团队活动照片直播系统设计
 
 - 日期：2026-08-12
-- 状态：设计内容已确认；书面规格待用户审核
+- 状态：设计内容、书面规格与实施计划已确认
 - 适用范围：单团队、多活动、公开观看、内部扫码上传
 
 ## 1. 目标
@@ -193,7 +193,7 @@ Web、Worker 与沙箱构建定义使用同一代码仓库，但作为不同进�
 - 可选的 OSS CNAME 图片域名；第一版不配置 CDN 鉴权。
 - 凭据模式：优先使用 ECS RAM 实例角色；兼容 RAM 用户 AccessKey。
 - STS 上传角色 ARN、会话时长和 CORS 预期 Origin。阿里云 `AssumeRole` API 最小允许 15 分钟；本系统也固定使用 15 分钟，并在到期前 3 分钟刷新。
-- 系统单文件硬上限和新活动默认值：初始均为 500 MB；负责人可在 10 MB–5 GB 范围内调整。活动可设置不高于系统硬上限的限制，单个上传令牌只能进一步收紧。有效上限取三者最小值。
+- 系统单文件硬上限和新活动默认值：初始均为 500 MB（500,000,000 bytes）；负责人可在 10 MB（10,000,000 bytes）–5 GB（5,000,000,000 bytes）范围内调整。活动可设置不高于系统硬上限的限制，单个上传令牌只能进一步收紧。有效上限取三者最小值。此处业务 MB/GB 均为十进制单位。
 
 ### 9.2 凭据安全
 
@@ -207,7 +207,7 @@ Web、Worker 与沙箱构建定义使用同一代码仓库，但作为不同进�
 
 ### 9.3 测试与版本
 
-“测试连接”会验证 Bucket 存在、Region 匹配、incoming/publish 版本控制已开启、写入/读取/删除测试对象、STS 角色可用、CORS 规则匹配和可选 OSS CNAME 可读。新配置必须测试通过后才能设为默认。
+“测试连接”会验证 Bucket 存在、Region 匹配、incoming/publish 版本控制已开启、incoming 已配置 1 天后中止未完成 multipart 的生命周期规则、写入/读取/删除测试对象、STS 角色可用、CORS 规则匹配和可选 OSS CNAME 可读。新配置必须测试通过后才能设为默认。
 
 配置采用版本化存储。Bucket、Region 或访问域名变化时创建新版本，已存在活动继续引用原版本，防止历史照片地址失效；凭据轮换可以在同一位置版本上安全更新。被活动引用的配置不能直接删除。
 
@@ -218,7 +218,7 @@ Web、Worker 与沙箱构建定义使用同一代码仓库，但作为不同进�
 | 浏览器 STS | 仅指定 incoming Bucket 的单个精确对象 Key：`oss:PutObject`、`oss:ListParts`、`oss:AbortMultipartUpload`；不允许 `ListMultipartUploads`、Get、Delete 或写入其他 Key |
 | Web/API | `sts:AssumeRole`；incoming 精确 Key/version 的 Head/Get 与复制到 quarantine 前缀；publish 精确 Key 的签名 Get；无批量 List/Delete |
 | 媒体编排 Worker | 读取 quarantine 前缀的冻结对象、写入 attempt 专属 publish Key；无浏览器令牌管理或删除权限 |
-| 生命周期清理器 | 只对数据库 tombstone 明确列出的 Key/version 执行 Delete，并对记录的 uploadId 执行 AbortMultipartUpload；无任意 List |
+| 生命周期清理器 | 长期身份只可 AssumeRole；每个 tombstone 或素材清理批次换取 15 分钟会话，session policy 把 `oss:ListObjectVersions` 限制到单个票据随机目录，把 `oss:DeleteObjectVersion` 和 `oss:AbortMultipartUpload` 限制到数据库记录的精确对象 Key；应用层只允许提交该批次持久化的 versionId/uploadId；不得用无 versionId 的 Delete 代替，也不得列举活动目录或 Bucket |
 | 公开访客 | 没有 RAM 身份；只能使用应用签发的短期 GET URL |
 
 不同职责使用不同 RAM 角色或凭据，禁止 Web、Worker 和清理器共用全权限 AccessKey。RAM 角色策略与 STS session policy 取交集；后者每次收窄到单一票据的精确 Key。
@@ -231,10 +231,10 @@ Web、Worker 与沙箱构建定义使用同一代码仓库，但作为不同进�
 2. 浏览器创建 `upload_batch`，读取每个文件的名称、声明类型、大小和本地指纹，请求 `POST /api/upload-batches/{batchId}/tickets`。
 3. 服务端验证活动、会话、有效上限、文件数量、总字节数和频率限制，为每个文件生成不可预测的原始对象 Key 和 `accept_until`。票据所有权绑定匿名会话，不能由其他会话读取或刷新。
 4. 服务端调用 `AssumeRole` 签发 15 分钟有效、仅允许指定 incoming Bucket 和该精确对象 Key 的 STS 临时凭据。浏览器会收到临时 AccessKey ID、临时 AccessKey Secret 和 SecurityToken；这三者均会过期，不是后台配置的永久 AccessKey。
-5. 小于 20 MB 的文件使用普通 Put；达到 20 MB 自动使用分片上传，默认分片 8 MB、并发 3。浏览器把 checkpoint 绑定 `uploadId + ticketId + fileFingerprint` 存于 IndexedDB。`fileFingerprint` 为“文件大小 + lastModified + 首尾各最多 1 MiB 内容”的 SHA-256；恢复时必须重新匹配，避免把另一文件续传到旧票据。
+5. 小于 20 MB（20,000,000 bytes）的文件使用普通 Put；达到该阈值自动使用分片上传，默认分片 8 MiB、并发 3。分片开始前，浏览器请求服务端为票据的精确 Key 调用 `InitiateMultipartUpload`；服务端先把返回的 OSS `uploadId` 持久化再返回，若持久化失败则立即 Abort，确保紧急取消和过期清理不依赖手机仍在线。浏览器把 checkpoint 绑定 `uploadId + ticketId + fileFingerprint` 存于 IndexedDB。`fileFingerprint` 为“文件大小 + lastModified + 首尾各最多 1 MiB 内容”的 SHA-256；恢复时必须重新匹配，避免把另一文件续传到旧票据。
 6. STS 剩余不足 3 分钟时，浏览器凭 `HttpOnly` 匿名会话 Cookie 刷新同一会话所属 ticket 的凭据。正常二维码轮换、活动 `ended` 或“停止接收新文件”不影响已签发 ticket；这些 ticket 可在 `accept_until` 前续签和完成。`accept_until` 固定为 ticket 创建后 2 小时。只有“紧急取消上传”会立即拒绝刷新和 complete，并异步 AbortMultipartUpload。
 7. OSS 上传完成后，浏览器调用 `/api/uploads/{uploadId}/complete`。服务端按票据中的 Bucket/Key 执行 `HeadObject`，获取当前对象的 `versionId`、Content-Length、CRC64 和 ETag；multipart ETag 不作为内容 MD5。
-8. incoming Bucket 开启版本控制。服务端在行锁内把选中的精确 `versionId` 复制到浏览器无权写入的 `quarantine/{ticketUuid}/{random}` Key，并设置禁止覆盖；处理链只读取这个冻结对象。冻结成功后，在同一数据库事务中把 ticket 标记为 `uploaded`、创建唯一 photo 和 media job。
+8. incoming Bucket 开启版本控制。服务端在行锁内把选中的精确 `versionId` 复制到浏览器无权写入、每次冻结都使用随机唯一名称的 `quarantine/{ticketUuid}/{random}` Key，并记录复制结果的精确 `versionId`；处理链只读取这个冻结版本。冻结成功后，在同一数据库事务中把 ticket 标记为 `uploaded`、创建唯一 photo 和 media job。版本化 Bucket 不依赖“禁止覆盖”请求头。
 9. OSS 回调只作为快速通知，不是唯一事实源。服务端对原始 body 验签，公钥 URL 仅允许阿里云官方 HTTPS 主机、禁止重定向并缓存公钥；限制回调 body 大小。业务关联只用 Bucket/Key 查询服务端票据，不信任客户端提供的 eventId/uploadId 等自定义字段。回调在 5 秒内幂等响应，丢失时由 complete 和定时对账补齐。
 10. Worker 通过隔离沙箱处理冻结对象，成功后把 attempt 专属派生图写入 publish Bucket，并以带 generation 的 CAS 事务将照片切换为 `published`。
 11. 公开照片墙的 SSE 同时传输 `photo.published`、`photo.hidden`、`photo.restored` 和 `photo.trashed`。客户端按单调 `event_sequence` 补齐断线期间的新增和 tombstone，而非只拉取新增照片。
@@ -242,14 +242,14 @@ Web、Worker 与沙箱构建定义使用同一代码仓库，但作为不同进�
 推荐对象 Key：
 
 ```text
-incoming/{randomShard}/{eventUuid}/{uploadUuid}.{sourceExt}
+incoming/{randomShard}/{eventUuid}/{ticketUuid}/{uploadUuid}.{sourceExt}
 quarantine/{randomShard}/{ticketUuid}/{frozenUuid}.{sourceExt}
 publish/{randomShard}/{eventUuid}/{photoUuid}/thumb.webp
 publish/{randomShard}/{eventUuid}/{photoUuid}/display.webp
 publish/{randomShard}/{eventUuid}/{photoUuid}/download.jpg
 ```
 
-Key 不包含用户可控路径、顺序活动 ID 或完整原文件名。原文件名只作为经过长度限制、Unicode 规范化和转义的数据库元数据保存。
+Key 不包含用户可控路径、顺序活动 ID 或完整原文件名。每个 ticket 独占一个不可预测目录，目录内只允许它的唯一 source Key；原文件名只作为经过长度限制、Unicode 规范化和转义的数据库元数据保存。incoming 开启版本控制后，OSS 的“禁止覆盖”请求头不会阻止同 Key 产生新版本，因此清理器必须以该票据随机目录作为精确 `prefix` 列出并核对 source Key 的全部 `versionId`，冻结成 tombstone 后逐版本删除；不得把该权限扩大到活动前缀或 Bucket 根目录。
 
 正常二维码轮换的“立即失效”含义是：旧 code 立即不能创建新会话，旧会话立即不能创建新 batch/ticket；已经存在的 ticket 仍在两小时 `accept_until` 内完成。管理员若确认凭据泄漏，应使用“紧急取消上传”，其影响范围和在途文件损失会在二次确认中明确显示。
 
@@ -338,9 +338,11 @@ stateDiagram-v2
 - `GET /api/public/events/{slug}`：公开活动信息和功能开关。
 - `GET /api/public/events/{slug}/photos?cursor=&query=`：已发布照片游标分页和文件名/编号搜索。
 - `GET /api/public/events/{slug}/photos/{photoId}`：已发布单张详情和前后相邻照片游标；不可见时返回 `404`。
+- `POST /api/public/events/{slug}/photo-assets`：仅为当前照片墙挂载/预加载窗口内至多 80 张照片批量刷新 5 分钟缩略图 URL；逐张重验活动与照片可见性，不刷新全量照片集。
 - `GET /api/public/events/{slug}/stream?afterSequence=`：SSE 增量和 tombstone 事件；重连按 sequence 补齐。
+- `GET /api/public/events/{slug}/changes?afterSequence=`：与 SSE 使用同一变化日志投影的 JSON 增量；仅在 SSE 连续失败 30 秒后供客户端每 15 秒降级轮询。
 - `POST /api/public/photos/{photoId}/download`：仅在公开下载开关开启时生成 2 分钟高清下载地址。
-- 列表/详情返回的缩略图和展示图 URL 有效期 5 分钟；每次签发前重新校验照片和活动可见性。
+- 列表/详情返回的缩略图和展示图 URL 有效期 5 分钟；每次签发前重新校验照片和活动可见性。照片墙只为当前挂载/overscan 窗口在到期前 30 秒批量刷新缩略图，查看器打开或切换照片时重新获取展示图。
 
 ### 13.2 上传 API
 
@@ -349,6 +351,7 @@ stateDiagram-v2
 - `GET /api/upload-batches/{batchId}`：用 Cookie 恢复本会话批次的逐文件上传/处理/发布结果。
 - `POST /api/upload-batches/{batchId}/tickets`：为文件声明创建票据、精确对象 Key 和 15 分钟 STS。
 - `POST /api/uploads/{uploadId}/credentials`：用匿名会话 Cookie 为该会话拥有的同一 Key 刷新 STS，不创建新票据。
+- `POST /api/uploads/{uploadId}/multipart`：服务端为该票据的精确 Key 幂等初始化或返回已记录的 OSS multipart uploadId；持久化失败时立即 Abort。
 - `POST /api/uploads/{uploadId}/complete`：完成确认和 `HeadObject` 对账。
 - `POST /api/oss/callback`：OSS 回调验签和幂等入队。
 
@@ -395,7 +398,7 @@ API 使用按角色授权的服务层，页面组件不能直接绕过权限访�
 - 展示 URL 最长 5 分钟、公开下载 URL 2 分钟、管理员原片下载 URL 2 分钟；签发时重新校验状态。原片下载仅管理员可申请并写入审计日志。
 - 公开派生图移除 GPS 等敏感 EXIF，应用严格 CSP、安全响应头和 HTTPS。
 - 凭据、令牌、签名 URL 和原始回调内容在日志中脱敏。
-- 定期清理过期票据、未完成 multipart、孤儿对象、失败隔离对象和到期回收站文件。
+- 定期清理过期票据、未完成 multipart、孤儿对象、失败隔离对象、到期回收站文件，以及保留期已满且未绑定的旧封面/Logo/水印资产。incoming 的版本枚举必须使用票据独占随机目录作为 `oss:Prefix`，并在应用层拒绝返回 Key 不等于票据 source Key 的结果；活动素材和失败复制产生的孤儿只按数据库记录的精确 Key/versionId 清理。
 - 配置 OSS 存储、请求量、出网流量和费用告警。
 - 回调按 OSS 官方流程校验原始请求签名；公钥获取使用固定官方 Host allowlist、HTTPS、无重定向、短超时和缓存，禁止把任意请求头 URL当作可访问地址。
 - 解码沙箱无网络、无云凭据、非 root、只读根文件系统并带 seccomp/资源限制；镜像固定依赖版本并纳入漏洞扫描和定期升级。
@@ -465,7 +468,7 @@ API 使用按角色授权的服务层，页面组件不能直接绕过权限访�
 上线前需要：
 
 - 域名 DNS 和 TLS。
-- 两个私有 OSS Bucket、incoming 版本控制、按职责拆分的 RAM/STS 角色、精确 CORS 和生命周期规则。
+- 两个私有 OSS Bucket、incoming/publish 版本控制、incoming 1 天后中止未完成 multipart 的规则、按职责拆分的 RAM/STS 角色、精确 CORS 和其他生命周期规则。
 - 数据库迁移、每日备份和恢复演练。
 - Web/Worker 健康检查、结构化日志、失败任务和费用告警。
 - `/health/live` 只证明进程存活；`/health/ready` 检查数据库和队列可用性，不对外暴露 OSS 凭据或内部错误。负责人在照片管理的“处理失败”筛选查看 `failed/unsupported/quarantined` 数量与错误摘要；第一版不做独立用量仪表盘。
@@ -485,7 +488,7 @@ API 使用按角色授权的服务层，页面组件不能直接绕过权限访�
 9. 每张照片均可触发 C「景深镜头」查看器；`prefers-reduced-motion` 模式使用无 transform/blur 的 120 ms 淡入淡出。公开下载关闭时 UI 和 API 均禁止下载，其余浏览功能完整。
 10. 单场 10,000 张照片时页面使用稳定游标、懒加载和最多 80 个照片 DOM 节点，并达到第 16 节 API/动画基线。
 11. `draft/live/ended/archived` 的公开、上传和恢复行为符合第 5.4 节；普通管理员不能执行负责人专属动作，所有敏感操作均有审计记录。
-12. OSS 新配置未通过版本控制、权限、CORS 和读写删除测试时不能替换现有生产配置；数据库永不回显长期 Secret。
+12. OSS 新配置未通过版本控制、未完成分片生命周期、权限、CORS 和读写删除测试时不能替换现有生产配置；数据库永不回显长期 Secret。
 13. `live/ended` 活动隐藏/回收照片后，深链立即 `404`、已打开客户端 5 秒内撤下，系统不再签发新 URL；规格明确接受旧 URL 最长 5 分钟残留。`archived` 活动禁止修改照片，恢复到 `ended` 后适用相同规则。
 14. `hidden → trashed → restore` 恢复为 hidden，`published → trashed → restore` 恢复为 published；30 天后 tombstone 确认所有 OSS 版本和 variants 删除完毕才进入 `deleted`。
 15. 匿名上传页刷新后只能恢复本设备会话的批次，不能读取使用同一二维码的其他设备批次。
