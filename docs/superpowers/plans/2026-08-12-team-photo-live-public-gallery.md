@@ -1,5 +1,7 @@
 # Public Gallery and Live Viewing Implementation Plan
 
+> Superseded for MVP execution by `2026-08-14-team-photo-album-mvp.md`; retained as a future hardening reference.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the anonymous public event gallery with stable photo pagination, visibility-checked short OSS URLs, JSON/SSE live changes, gap-free justified rows, bounded row virtualization, and the accessible C “depth lens” viewer.

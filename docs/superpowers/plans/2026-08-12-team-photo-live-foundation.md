@@ -1,5 +1,7 @@
 # Team Photo Live Foundation Implementation Plan
 
+> Superseded for MVP execution by `2026-08-14-team-photo-album-mvp.md`; retained as a future hardening reference.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the pnpm monorepo foundation, PostgreSQL persistence, administrator authentication and authorization, versioned OSS control-plane configuration, immutable event templates/assets, lifecycle enforcement, and public-view counting required by later upload, media, and gallery plans.

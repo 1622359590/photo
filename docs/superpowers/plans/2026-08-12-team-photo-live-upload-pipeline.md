@@ -1,5 +1,7 @@
 # Anonymous Upload and Standard Image Publication Implementation Plan
 
+> Superseded for MVP execution by `2026-08-14-team-photo-album-mvp.md`; retained as a future hardening reference.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Deliver the secure JPEG/PNG/WebP path from an anonymous upload QR through exact-key OSS direct upload, version-frozen processing, automatic publication, and administrator-visible results.
