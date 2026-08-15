@@ -32,3 +32,10 @@ export {
   type CreatePhotoAfterUploadInput,
   type PhotoRecord,
 } from "./repositories/photos";
+export {
+  completeRejectedUploadCleanup,
+  enqueueRejectedUploadCleanup,
+  leaseNextRejectedUploadCleanup,
+  rescheduleRejectedUploadCleanup,
+  type RejectedUploadCleanupRecord,
+} from "./repositories/rejected-upload-cleanup";

@@ -76,3 +76,46 @@ test("browser batch upload isolates a failed OSS PUT and re-signs only that file
     await pool.end();
   }
 });
+
+test("queued files wait for delayed bootstrap before requesting a signed upload", async ({ page }) => {
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for the batch-upload E2E test");
+  const pool = new Pool({ connectionString: databaseUrl });
+  const slug = `ready-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  let releaseBootstrap: (() => void) | undefined;
+  const bootstrapHeld = new Promise<void>((resolve) => {
+    releaseBootstrap = resolve;
+  });
+  const fakePath = "ready";
+  let signCalls = 0;
+  try {
+    await pool.query(
+      `INSERT INTO events (
+        slug, name, description, event_date, location, desktop_cover_key, mobile_cover_key,
+        logo_key, theme_color, accepting_uploads, public_downloads
+      ) VALUES ($1, $2, '', '2026-08-15', '', '', '', '', '#111827', true, true)`,
+      [slug, "等待会话"],
+    );
+    await page.route("**/api/uploads/bootstrap", async (route) => {
+      await bootstrapHeld;
+      await route.fulfill({ json: { event: { slug, acceptingUploads: true } } });
+    });
+    await page.route("**/api/uploads/sign", async (route) => {
+      signCalls += 1;
+      await route.fulfill({ json: { objectKey: "originals/ready/source", url: `https://fake-oss.test/${fakePath}`, headers: { "Content-Type": "image/jpeg" }, expiresAt: "2099-01-01T00:00:00.000Z", receipt: "receipt" } });
+    });
+    await page.route("**/api/uploads/complete", async (route) => route.fulfill({ status: 201, json: { photo: {} } }));
+    await page.route("https://fake-oss.test/**", async (route) => route.fulfill({ status: 200 }));
+
+    await page.goto(`/u/${slug}#token=staff-token`);
+    await page.getByLabel("选择照片").setInputFiles({ name: "queued.jpg", mimeType: "image/jpeg", buffer: Buffer.alloc(512) });
+    await expect(page.getByLabel("上传队列").getByText("queued.jpg").locator("..")).toContainText("等待上传");
+    expect(signCalls).toBe(0);
+
+    releaseBootstrap?.();
+    await expect(page.getByLabel("上传队列").getByText("queued.jpg").locator("..")).toContainText("100%");
+    expect(signCalls).toBe(1);
+  } finally {
+    await pool.query("DELETE FROM events WHERE slug = $1", [slug]);
+    await pool.end();
+  }
+});

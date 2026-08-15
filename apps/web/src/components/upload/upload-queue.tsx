@@ -69,6 +69,7 @@ function QrCard({ label, url, image, filename }: { label: string; url: string; i
 
 export function UploadQueue({ eventSlug, acceptingUploads }: { eventSlug: string; acceptingUploads: boolean }) {
   const [items, setItems] = useState<QueueItem[]>([]);
+  const [sessionReady, setSessionReady] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const initialized = useRef(false);
   const controllers = useRef(new Map<string, AbortController>());
@@ -86,16 +87,20 @@ export function UploadQueue({ eventSlug, acceptingUploads }: { eventSlug: string
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ eventSlug, token }),
-    }).then(async (response) => {
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => ({}))) as { error?: string };
-        setSessionError(payload.error ?? "上传链接已失效");
-      }
-    });
+    })
+      .then(async (response) => {
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => ({}))) as { error?: string };
+          setSessionError(payload.error ?? "上传链接已失效");
+          return;
+        }
+        setSessionReady(true);
+      })
+      .catch(() => setSessionError("上传会话初始化失败"));
   }, [eventSlug]);
 
   useEffect(() => {
-    if (!acceptingUploads || sessionError) return;
+    if (!acceptingUploads || sessionError || !sessionReady) return;
     const active = items.filter((item) => item.status === "uploading").length;
     items
       .filter((item) => item.status === "ready")
@@ -126,7 +131,7 @@ export function UploadQueue({ eventSlug, acceptingUploads }: { eventSlug: string
           )
           .finally(() => controllers.current.delete(item.id));
       });
-  }, [acceptingUploads, items, sessionError]);
+  }, [acceptingUploads, items, sessionError, sessionReady]);
 
   function addFiles(files: FileList | null) {
     if (!files) return;
