@@ -115,7 +115,7 @@ async function complete(
     UPDATE photos p
     SET thumbnail_key = $3, display_key = $4, width = $5, height = $6,
         status = CASE WHEN p.status = 'hidden' THEN 'hidden'::photo_status ELSE 'published'::photo_status END,
-        safe_error = NULL, updated_at = CURRENT_TIMESTAMP
+        safe_error = NULL, published_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
     FROM finished
     WHERE p.id = finished.photo_id`,
     [jobId, leaseOwner, result.thumbnailKey, result.displayKey, result.width, result.height],

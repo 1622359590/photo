@@ -1,76 +1,136 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { PublicGalleryItem } from "./photo-wall";
 
-type MotionPhase = "opening" | "closing";
+type MotionPhase = "opening" | "open" | "closing";
 type Rect = { left: number; top: number; width: number; height: number };
 
 export function PhotoViewer({
   photos,
   activeId,
+  originId,
   sourceRect,
-  origin,
+  getOriginRect,
   onNavigate,
   onClosed,
 }: {
   photos: PublicGalleryItem[];
   activeId: string;
+  originId: string;
   sourceRect: DOMRect;
-  origin: HTMLButtonElement;
+  getOriginRect(photoId: string): DOMRect | null;
   onNavigate(activeId: string): void;
-  onClosed(): void;
+  onClosed(originId: string): void;
 }) {
   const activeIndex = Math.max(0, photos.findIndex((photo) => photo.id === activeId));
   const photo = photos[activeIndex]!;
   const previous = photos[(activeIndex - 1 + photos.length) % photos.length];
   const next = photos[(activeIndex + 1) % photos.length];
+  const source = useMemo(() => toRect(sourceRect), [sourceRect]);
   const [phase, setPhase] = useState<MotionPhase>("opening");
-  const [closeRect, setCloseRect] = useState<Rect | null>(null);
+  const [closeMotion, setCloseMotion] = useState<{ from: Rect; to: Rect } | null>(null);
+  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const [reducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const cloneRef = useRef<HTMLImageElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pointerStart = useRef<number | null>(null);
-  const targetRect = useMemo(() => containRect(photo.width, photo.height), [photo.height, photo.width]);
-  const endRect = phase === "closing" ? closeRect ?? toRect(sourceRect) : targetRect;
+  const openingStarted = useRef(false);
+  const animationRef = useRef<Animation | null>(null);
+  const closedRef = useRef(false);
+  const onClosedRef = useRef(onClosed);
+  onClosedRef.current = onClosed;
+  const targetRect = useMemo(
+    () => containRect(photo.width, photo.height, viewport.width, viewport.height),
+    [photo.height, photo.width, viewport.height, viewport.width],
+  );
+  const initialSource = useRef(source);
+  const initialTarget = useRef(targetRect);
   const duration = reducedMotion ? 120 : 360;
+  const renderedRect = phase === "opening" ? source : phase === "closing" ? closeMotion?.from ?? targetRect : targetRect;
 
   useEffect(() => {
     closeButtonRef.current?.focus();
   }, []);
 
   useEffect(() => {
+    const updateViewport = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", updateViewport);
+    window.addEventListener("orientationchange", updateViewport);
+    return () => {
+      window.removeEventListener("resize", updateViewport);
+      window.removeEventListener("orientationchange", updateViewport);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
     const clone = cloneRef.current;
-    if (!clone) return;
-    const source = toRect(sourceRect);
-    const start = phase === "closing" ? targetRect : source;
-    const end = phase === "closing" ? closeRect ?? source : targetRect;
+    if (!clone || openingStarted.current) return;
+    openingStarted.current = true;
     const frames: Keyframe[] = reducedMotion
-      ? [{ opacity: phase === "closing" ? 1 : 0 }, { opacity: phase === "closing" ? 0 : 1 }]
-      : [rectFrame(start), rectFrame(end)];
+      ? [{ opacity: 0 }, { opacity: 1 }]
+      : [rectFrame(initialSource.current), rectFrame(initialTarget.current)];
     const animation = clone.animate(frames, {
       duration,
       easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
       fill: "both",
     });
-    if (phase === "closing") {
-      void animation.finished.then(onClosed).catch(() => undefined);
-    }
+    animationRef.current = animation;
+    void animation.finished
+      .then(() => {
+        if (!closedRef.current) {
+          animation.cancel();
+          if (animationRef.current === animation) animationRef.current = null;
+          setPhase((current) => current === "opening" ? "open" : current);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      animation.cancel();
+      openingStarted.current = false;
+    };
+  }, [duration, reducedMotion]);
+
+  useLayoutEffect(() => {
+    if (phase !== "closing" || !closeMotion || !cloneRef.current) return;
+    const frames: Keyframe[] = reducedMotion
+      ? [{ opacity: 1 }, { opacity: 0 }]
+      : [rectFrame(closeMotion.from), rectFrame(closeMotion.to)];
+    const animation = cloneRef.current.animate(frames, {
+      duration,
+      easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
+      fill: "both",
+    });
+    animationRef.current = animation;
+    void animation.finished
+      .then(() => {
+        if (!closedRef.current) {
+          closedRef.current = true;
+          onClosedRef.current(originId);
+        }
+      })
+      .catch(() => undefined);
     return () => animation.cancel();
-  }, [closeRect, duration, onClosed, phase, reducedMotion, sourceRect, targetRect]);
+  }, [closeMotion, duration, originId, phase, reducedMotion]);
 
   const navigate = (direction: -1 | 1) => {
+    if (phase === "closing") return;
     const index = (activeIndex + direction + photos.length) % photos.length;
     onNavigate(photos[index]!.id);
   };
 
-  const requestClose = () => {
+  const requestClose = useCallback(() => {
     if (phase === "closing") return;
-    setCloseRect(origin.isConnected ? toRect(origin.getBoundingClientRect()) : toRect(sourceRect));
+    const clone = cloneRef.current;
+    const current = clone ? toRect(clone.getBoundingClientRect()) : targetRect;
+    const currentOrigin = getOriginRect(originId);
+    const destination = currentOrigin ? toRect(currentOrigin) : source;
+    animationRef.current?.cancel();
+    setCloseMotion({ from: current, to: destination });
     setPhase("closing");
-  };
+  }, [getOriginRect, originId, phase, source, targetRect]);
 
   return (
     <div
@@ -105,24 +165,10 @@ export function PhotoViewer({
       }}
     >
       {previous && photos.length > 1 ? (
-        <img
-          className="viewer-neighbor viewer-neighbor--previous"
-          data-viewer-neighbor
-          src={previous.displayUrl}
-          alt=""
-          aria-hidden="true"
-          style={targetRect}
-        />
+        <img className="viewer-neighbor viewer-neighbor--previous" data-viewer-neighbor src={previous.displayUrl} alt="" aria-hidden="true" style={targetRect} />
       ) : null}
       {next && photos.length > 1 ? (
-        <img
-          className="viewer-neighbor viewer-neighbor--next"
-          data-viewer-neighbor
-          src={next.displayUrl}
-          alt=""
-          aria-hidden="true"
-          style={targetRect}
-        />
+        <img className="viewer-neighbor viewer-neighbor--next" data-viewer-neighbor src={next.displayUrl} alt="" aria-hidden="true" style={targetRect} />
       ) : null}
       <img
         ref={cloneRef}
@@ -131,85 +177,52 @@ export function PhotoViewer({
         data-phase={phase}
         data-motion={reducedMotion ? "opacity" : "rect"}
         data-duration={duration}
-        data-source-left={sourceRect.left}
-        data-source-top={sourceRect.top}
-        data-source-width={sourceRect.width}
-        data-source-height={sourceRect.height}
-        data-target-left={endRect.left}
-        data-target-top={endRect.top}
-        data-target-width={endRect.width}
-        data-target-height={endRect.height}
+        data-source-left={source.left}
+        data-source-top={source.top}
+        data-source-width={source.width}
+        data-source-height={source.height}
+        data-target-left={(phase === "closing" ? closeMotion?.to : targetRect)?.left}
+        data-target-top={(phase === "closing" ? closeMotion?.to : targetRect)?.top}
+        data-target-width={(phase === "closing" ? closeMotion?.to : targetRect)?.width}
+        data-target-height={(phase === "closing" ? closeMotion?.to : targetRect)?.height}
+        data-close-start-left={closeMotion?.from.left}
+        data-close-start-top={closeMotion?.from.top}
+        data-close-start-width={closeMotion?.from.width}
+        data-close-start-height={closeMotion?.from.height}
         src={photo.displayUrl}
         alt={`照片 ${activeIndex + 1}`}
-        style={endRect}
+        style={renderedRect}
       />
       <div className="viewer-toolbar">
         <span className="viewer-counter">
           {String(activeIndex + 1).padStart(2, "0")} / {String(photos.length).padStart(2, "0")}
         </span>
         <div className="viewer-actions">
-          {photo.downloadUrl ? (
-            <a className="viewer-action" href={photo.downloadUrl} download aria-label="下载照片">
-              ↓
-            </a>
-          ) : null}
-          <button
-            ref={closeButtonRef}
-            className="viewer-action"
-            type="button"
-            aria-label="关闭照片查看器"
-            onClick={requestClose}
-          >
-            ×
-          </button>
+          {photo.downloadUrl ? <a className="viewer-action" href={photo.downloadUrl} download aria-label="下载照片">↓</a> : null}
+          <button ref={closeButtonRef} className="viewer-action" type="button" aria-label="关闭照片查看器" onClick={requestClose}>×</button>
         </div>
       </div>
       {photos.length > 1 ? (
         <>
-          <button
-            className="viewer-nav viewer-nav--previous"
-            type="button"
-            aria-label="上一张照片"
-            onClick={() => navigate(-1)}
-          >
-            ←
-          </button>
-          <button
-            className="viewer-nav viewer-nav--next"
-            type="button"
-            aria-label="下一张照片"
-            onClick={() => navigate(1)}
-          >
-            →
-          </button>
+          <button className="viewer-nav viewer-nav--previous" type="button" aria-label="上一张照片" onClick={() => navigate(-1)}>←</button>
+          <button className="viewer-nav viewer-nav--next" type="button" aria-label="下一张照片" onClick={() => navigate(1)}>→</button>
         </>
       ) : null}
     </div>
   );
 }
 
-function containRect(width: number, height: number): Rect {
-  const availableWidth = Math.max(1, window.innerWidth - 96);
-  const availableHeight = Math.max(1, window.innerHeight - 128);
+function containRect(width: number, height: number, viewportWidth: number, viewportHeight: number): Rect {
+  const availableWidth = Math.max(1, viewportWidth - 96);
+  const availableHeight = Math.max(1, viewportHeight - 128);
   const scale = Math.min(availableWidth / width, availableHeight / height);
   const renderedWidth = width * scale;
   const renderedHeight = height * scale;
-  return {
-    left: (window.innerWidth - renderedWidth) / 2,
-    top: (window.innerHeight - renderedHeight) / 2,
-    width: renderedWidth,
-    height: renderedHeight,
-  };
+  return { left: (viewportWidth - renderedWidth) / 2, top: (viewportHeight - renderedHeight) / 2, width: renderedWidth, height: renderedHeight };
 }
 
 function rectFrame(rect: Rect): Keyframe {
-  return {
-    left: `${rect.left}px`,
-    top: `${rect.top}px`,
-    width: `${rect.width}px`,
-    height: `${rect.height}px`,
-    opacity: 1,
-  };
+  return { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: 1 };
 }
 
 function toRect(rect: Rect): Rect {
@@ -218,11 +231,7 @@ function toRect(rect: Rect): Rect {
 
 function trapFocus(event: React.KeyboardEvent, container: HTMLElement | null): void {
   if (!container) return;
-  const focusable = Array.from(
-    container.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ),
-  );
+  const focusable = Array.from(container.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'));
   const first = focusable[0];
   const last = focusable.at(-1);
   if (!first || !last) return;

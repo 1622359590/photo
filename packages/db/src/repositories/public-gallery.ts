@@ -8,7 +8,7 @@ export type PublicGalleryPhoto = {
   id: string;
   width: number;
   height: number;
-  createdAt: Date;
+  publishedAt: Date;
 };
 
 export type PublishedPhotoPage = {
@@ -25,7 +25,7 @@ type PublicPhotoRow = {
   id: string;
   width: number;
   height: number;
-  created_at: Date;
+  published_at: Date;
 };
 
 type AssetRow = {
@@ -43,17 +43,18 @@ export async function listPublishedPhotos(
   const decoded = cursor ? decodeCursor(cursor) : null;
   const values: unknown[] = [eventId, requestedLimit + 1];
   const cursorClause = decoded
-    ? `AND (created_at, id) < ($3::timestamptz, $4::uuid)`
+    ? `AND (published_at, id) < ($3::timestamptz, $4::uuid)`
     : "";
-  if (decoded) values.push(decoded.createdAt, decoded.id);
+  if (decoded) values.push(decoded.publishedAt, decoded.id);
   const result = await database(client).query<PublicPhotoRow>(
-    `SELECT id, width, height, created_at
+    `SELECT id, width, height, published_at
      FROM photos
      WHERE event_id = $1 AND status = 'published'
        AND width > 0 AND height > 0
        AND thumbnail_key IS NOT NULL AND display_key IS NOT NULL
+       AND published_at IS NOT NULL
        ${cursorClause}
-     ORDER BY created_at DESC, id DESC
+     ORDER BY published_at DESC, id DESC
      LIMIT $2`,
     values,
   );
@@ -65,9 +66,9 @@ export async function listPublishedPhotos(
       id: row.id,
       width: row.width,
       height: row.height,
-      createdAt: row.created_at,
+      publishedAt: row.published_at,
     })),
-    nextCursor: hasMore && last ? encodeCursor(last.created_at, last.id) : null,
+    nextCursor: hasMore && last ? encodeCursor(last.published_at, last.id) : null,
   };
 }
 
@@ -80,7 +81,8 @@ export async function countPublishedPhotos(
      FROM photos
      WHERE event_id = $1 AND status = 'published'
        AND width > 0 AND height > 0
-       AND thumbnail_key IS NOT NULL AND display_key IS NOT NULL`,
+       AND thumbnail_key IS NOT NULL AND display_key IS NOT NULL
+       AND published_at IS NOT NULL`,
     [eventId],
   );
   return Number(result.rows[0]?.count ?? 0);
@@ -123,27 +125,27 @@ function database(client?: Queryable): Queryable {
   return client ?? getPool();
 }
 
-function encodeCursor(createdAt: Date, id: string): string {
-  return Buffer.from(JSON.stringify({ createdAt: createdAt.toISOString(), id }), "utf8").toString(
+function encodeCursor(publishedAt: Date, id: string): string {
+  return Buffer.from(JSON.stringify({ publishedAt: publishedAt.toISOString(), id }), "utf8").toString(
     "base64url",
   );
 }
 
-function decodeCursor(cursor: string): { createdAt: string; id: string } {
+function decodeCursor(cursor: string): { publishedAt: string; id: string } {
   try {
     const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
-      createdAt?: unknown;
+      publishedAt?: unknown;
       id?: unknown;
     };
     if (
-      typeof parsed.createdAt !== "string" ||
-      Number.isNaN(Date.parse(parsed.createdAt)) ||
+      typeof parsed.publishedAt !== "string" ||
+      Number.isNaN(Date.parse(parsed.publishedAt)) ||
       typeof parsed.id !== "string" ||
       !/^[0-9a-f-]{36}$/i.test(parsed.id)
     ) {
       throw new Error("Invalid cursor");
     }
-    return { createdAt: parsed.createdAt, id: parsed.id };
+    return { publishedAt: parsed.publishedAt, id: parsed.id };
   } catch {
     throw new Error("Invalid cursor");
   }

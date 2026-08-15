@@ -92,13 +92,21 @@ describe("media job repository", () => {
     expect(leased?.id).toBe(original.jobId);
 
     const result = { thumbnailKey: "derived/thumb.jpg", displayKey: "derived/display.jpg", width: 1600, height: 900 };
-    await inSchema((client) => completeJob(original.jobId, "worker-a", result, client));
-    await inSchema((client) => completeJob(original.jobId, "worker-a", result, client));
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-a", result, client))).toBe(true);
+    const firstPublication = await inSchema((client) =>
+      client.query<{ published_at: Date | null }>("SELECT published_at FROM photos WHERE id = $1", [original.photoId]),
+    );
+    expect(firstPublication.rows[0]?.published_at).toBeInstanceOf(Date);
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-a", result, client))).toBe(false);
+    const duplicatePublication = await inSchema((client) =>
+      client.query<{ published_at: Date | null }>("SELECT published_at FROM photos WHERE id = $1", [original.photoId]),
+    );
     const published = await inSchema((client) =>
       client.query<{ count: string }>("SELECT count(*)::text AS count FROM photos WHERE status = 'published'"),
     );
 
     expect(published.rows[0]?.count).toBe("1");
+    expect(duplicatePublication.rows[0]?.published_at).toEqual(firstPublication.rows[0]?.published_at);
   });
 
   it("rejects stale worker completion and failure after another worker re-leases the job", async () => {
@@ -125,18 +133,24 @@ describe("media job repository", () => {
     };
     expect(staleResult.thumbnailKey).not.toBe(winningResult.thumbnailKey);
     expect(await inSchema((client) => completeJob(original.jobId, "worker-a", staleResult, client))).toBe(false);
+    const beforeWinner = await inSchema((client) =>
+      client.query<{ published_at: Date | null }>("SELECT published_at FROM photos WHERE id = $1", [original.photoId]),
+    );
+    expect(beforeWinner.rows[0]?.published_at).toBeNull();
     expect(await inSchema((client) => failJob(original.jobId, "worker-a", "图片处理失败", client))).toBe(false);
     expect(await inSchema((client) => completeJob(original.jobId, "worker-b", winningResult, client))).toBe(true);
     const published = await inSchema((client) => client.query<{
       thumbnail_key: string;
       display_key: string;
       status: string;
-    }>("SELECT thumbnail_key, display_key, status FROM photos WHERE id = $1", [original.photoId]));
-    expect(published.rows[0]).toEqual({
+      published_at: Date | null;
+    }>("SELECT thumbnail_key, display_key, status, published_at FROM photos WHERE id = $1", [original.photoId]));
+    expect(published.rows[0]).toMatchObject({
       thumbnail_key: winningResult.thumbnailKey,
       display_key: winningResult.displayKey,
       status: "published",
     });
+    expect(published.rows[0]?.published_at).toBeInstanceOf(Date);
   });
 
   it("fails permanently after three attempts and manual retry clears the error", async () => {

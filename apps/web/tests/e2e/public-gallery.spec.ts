@@ -15,6 +15,7 @@ type Seed = {
   publishedIds: string[];
   secondPhotoId: string;
   hiddenPhotoId: string;
+  failedPhotoId: string;
   storageBefore: Record<string, unknown> | undefined;
 };
 
@@ -27,6 +28,11 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
   const seed = await seedGallery(pool);
 
   try {
+    await page.addInitScript(() => {
+      const nativeSetInterval = window.setInterval.bind(window);
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
+        nativeSetInterval(handler, timeout === 10_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+    });
     await interceptFakeAssets(page);
 
     const anonymousResponse = await page.goto(`/a/${seed.albumSlug}`);
@@ -58,6 +64,11 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     );
     await page.goto(`/a/${seed.albumSlug}`);
 
+    await page.setViewportSize({ width: 767, height: 800 });
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute("data-gallery-gap", "6");
+    await page.setViewportSize({ width: 768, height: 800 });
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute("data-gallery-gap", "10");
+
     await expect(page.locator("[data-gallery-row][data-complete='true']").first()).toBeVisible();
     await expect
       .poll(() =>
@@ -84,6 +95,52 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     expect(rowErrors.length).toBeGreaterThan(0);
     expect(rowErrors.every((error) => error <= 1)).toBe(true);
 
+    await page.locator(".photo-wall").evaluate((wall) => window.scrollTo(0, wall.getBoundingClientRect().top + window.scrollY + wall.clientHeight / 2));
+    await expect.poll(() => page.locator("[data-gallery-row]").evaluateAll((renderedRows) =>
+      renderedRows.filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom >= 0 && rect.top <= window.innerHeight;
+      }).length,
+    )).toBeGreaterThan(0);
+    const overscan = await page.locator("[data-gallery-row]").evaluateAll((renderedRows) => {
+      const indices = renderedRows.map((row) => Number(row.getAttribute("data-row-index")));
+      const visible = renderedRows.filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.bottom >= 0 && rect.top <= window.innerHeight;
+      }).map((row) => Number(row.getAttribute("data-row-index")));
+      return { indices, visible };
+    });
+    expect(overscan.visible.length).toBeGreaterThan(0);
+    expect(Math.min(...overscan.indices)).toBeGreaterThanOrEqual(Math.min(...overscan.visible) - 2);
+    expect(Math.max(...overscan.indices)).toBeLessThanOrEqual(Math.max(...overscan.visible) + 2);
+
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
+      "data-loaded-photo-count",
+      "79",
+    );
+    const loadedBeforeBackground = Number(
+      await page.locator("[data-gallery-focus-fallback]").getAttribute("data-loaded-photo-count"),
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+    await seedCatchUpPhotos(pool, seed.albumEventId, 1);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
+      "data-loaded-photo-count",
+      String(loadedBeforeBackground),
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+    await expect.poll(async () => Number(
+      await page.locator("[data-gallery-focus-fallback]").getAttribute("data-loaded-photo-count"),
+    ), { timeout: 3_000 }).toBeGreaterThanOrEqual(loadedBeforeBackground + 1);
+
     const firstPageResponse = await request.get(
       `/api/public/events/${seed.albumSlug}/photos?limit=100`,
     );
@@ -101,13 +158,15 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       photos: Array<{ id: string }>;
       nextCursor: string | null;
     };
-    expect(secondPage.photos).toHaveLength(19);
+    expect(secondPage.photos).toHaveLength(20);
     expect(new Set([...firstPage.photos, ...secondPage.photos].map((photo) => photo.id)).size).toBe(
-      79,
+      80,
     );
 
     const firstThumbnail = page.locator("[data-photo-id]").first();
     const firstId = await firstThumbnail.getAttribute("data-photo-id");
+    if (!firstId) throw new Error("Expected a rendered origin photo");
+    const originThumbnail = page.locator(`[data-photo-id="${firstId}"]`);
     await firstThumbnail.scrollIntoViewIfNeeded();
     const sourceRect = await firstThumbnail.boundingBox();
     expect(sourceRect).toBeTruthy();
@@ -127,30 +186,108 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     expect(Math.abs(measuredSource.top - (sourceRect?.y ?? 0))).toBeLessThanOrEqual(1);
     expect(Math.abs(measuredSource.width - (sourceRect?.width ?? 0))).toBeLessThanOrEqual(1);
     expect(Math.abs(measuredSource.height - (sourceRect?.height ?? 0))).toBeLessThanOrEqual(1);
+    const initialInlineRect = await clone.evaluate((element) => ({
+      left: Number.parseFloat(element.style.left),
+      top: Number.parseFloat(element.style.top),
+      width: Number.parseFloat(element.style.width),
+      height: Number.parseFloat(element.style.height),
+    }));
+    expect(Math.abs(initialInlineRect.left - measuredSource.left)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(initialInlineRect.top - measuredSource.top)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(initialInlineRect.width - measuredSource.width)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(initialInlineRect.height - measuredSource.height)).toBeLessThanOrEqual(0.1);
     await expect(dialog).toHaveAttribute("data-active-photo-id", firstId ?? "");
     await expect(dialog.locator("[data-viewer-neighbor]").first()).toHaveCSS(
       "filter",
       /brightness\(0\.55\) blur\(2px\)/,
     );
 
+    await expect(clone).toHaveAttribute("data-phase", "open");
+    const targetBeforeResize = await clone.evaluate((element) => ({
+      left: Number(element.getAttribute("data-target-left")),
+      top: Number(element.getAttribute("data-target-top")),
+      width: Number(element.getAttribute("data-target-width")),
+      height: Number(element.getAttribute("data-target-height")),
+    }));
+    await page.setViewportSize({ width: 1040, height: 660 });
+    await expect.poll(() => clone.getAttribute("data-target-width")).not.toBe(String(targetBeforeResize.width));
+    const resizedGeometry = await clone.evaluate((element) => {
+      const cloneRect = element.getBoundingClientRect();
+      const neighbor = document.querySelector<HTMLElement>("[data-viewer-neighbor]");
+      return { clone: { width: cloneRect.width, height: cloneRect.height }, neighbor: neighbor ? { width: Number.parseFloat(neighbor.style.width), height: Number.parseFloat(neighbor.style.height) } : null };
+    });
+    expect(resizedGeometry.neighbor).toEqual(resizedGeometry.clone);
+
+    const loadedBeforeCatchUp = Number(await page.locator("[data-gallery-focus-fallback]").getAttribute("data-loaded-photo-count"));
+    const catchUp = await seedCatchUpPhotos(pool, seed.albumEventId, 66);
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
+      "data-loaded-photo-count",
+      String(loadedBeforeCatchUp + 66),
+      { timeout: 5_000 },
+    );
+    await expect(dialog).toHaveAttribute("data-active-photo-id", firstId ?? "");
+    const catchUpFirst = await request.get(`/api/public/events/${seed.albumSlug}/photos?limit=60`);
+    expect(((await catchUpFirst.json()) as { photos: Array<{ id: string }> }).photos[0]?.id).toBe(catchUp.lateId);
+
     await page.keyboard.press("ArrowRight");
     await expect(dialog).not.toHaveAttribute("data-active-photo-id", firstId ?? "");
+    await expect(clone).toHaveAttribute("data-phase", "open");
+    expect(await clone.evaluate((element) => element.getAnimations().length)).toBe(0);
     const afterKeyboard = await dialog.getAttribute("data-active-photo-id");
     await dialog.dispatchEvent("pointerdown", { pointerId: 1, clientX: 260, clientY: 200 });
     await dialog.dispatchEvent("pointerup", { pointerId: 1, clientX: 40, clientY: 200 });
     await expect(dialog).not.toHaveAttribute("data-active-photo-id", afterKeyboard ?? "");
 
+    await page.getByRole("button", { name: "关闭照片查看器" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByRole("button", { name: "下一张照片" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "关闭照片查看器" })).toBeFocused();
+
     await page.keyboard.press("Escape");
     await expect(clone).toHaveAttribute("data-phase", "closing");
     await expect(clone).toHaveAttribute("data-target-left", String(measuredSource.left));
     await expect(dialog).toBeHidden({ timeout: 1_000 });
-    await expect(firstThumbnail).toBeFocused();
+    await expect(originThumbnail).toBeFocused();
+
+    const interruptOrigin = originThumbnail;
+    await interruptOrigin.click();
+    await page.waitForTimeout(40);
+    const interruptedRect = await clone.boundingBox();
+    await page.keyboard.press("Escape");
+    const closeStart = await clone.evaluate((element) => ({
+      left: Number(element.getAttribute("data-close-start-left")),
+      top: Number(element.getAttribute("data-close-start-top")),
+      width: Number(element.getAttribute("data-close-start-width")),
+      height: Number(element.getAttribute("data-close-start-height")),
+    }));
+    expect(Math.abs(closeStart.left - (interruptedRect?.x ?? 0))).toBeLessThan(30);
+    expect(Math.abs(closeStart.top - (interruptedRect?.y ?? 0))).toBeLessThan(30);
+    expect(Math.abs(closeStart.width - (interruptedRect?.width ?? 0))).toBeLessThan(30);
+    await expect(dialog).toBeHidden();
+
+    await interruptOrigin.click();
+    await expect(clone).toHaveAttribute("data-phase", "open");
+    await pool.query("UPDATE photos SET status = 'hidden' WHERE id = $1", [firstId]);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("[data-gallery-focus-fallback]")).toBeFocused();
 
     const hiddenImage = await request.get(
       `/api/public/photos/${seed.hiddenPhotoId}/image?variant=thumbnail`,
       { maxRedirects: 0 },
     );
     expect(hiddenImage.status()).toBe(404);
+    const failedImage = await request.get(
+      `/api/public/photos/${seed.failedPhotoId}/image?variant=thumbnail`,
+      { maxRedirects: 0 },
+    );
+    expect(failedImage.status()).toBe(404);
+    const missingImage = await request.get(
+      `/api/public/photos/${randomUUID()}/image?variant=thumbnail`,
+      { maxRedirects: 0 },
+    );
+    expect(missingImage.status()).toBe(404);
     const disabledDownload = await request.get(
       `/api/public/photos/${seed.publishedIds[0]}/download`,
       { maxRedirects: 0 },
@@ -208,9 +345,10 @@ async function interceptFakeAssets(page: Page): Promise<void> {
   await page.route("https://assets.invalid/**", (route) =>
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: svg }),
   );
-  await page.route("**/api/public/photos/*/image?*", (route) =>
-    route.fulfill({ status: 200, contentType: "image/svg+xml", body: svg }),
-  );
+  await page.route("**/api/public/photos/*/image?*", (route) => {
+    if (route.request().method() === "HEAD") return route.continue();
+    return route.fulfill({ status: 200, contentType: "image/svg+xml", body: svg });
+  });
   await page.route("https://team-photo.oss.invalid/**", (route) =>
     route.fulfill({ status: 200, contentType: "image/svg+xml", body: svg }),
   );
@@ -243,7 +381,7 @@ async function seedGallery(pool: Pool): Promise<Seed> {
   const published = await pool.query<{ id: string }>(
     `INSERT INTO photos (
       event_id, original_key, original_name, original_content_type, original_size_bytes,
-      width, height, thumbnail_key, display_key, status, created_at
+      width, height, thumbnail_key, display_key, status, created_at, published_at
     )
     SELECT $1::uuid, 'originals/' || $1::text || '/' || gen_random_uuid() || '/source',
       'photo-' || sequence || '.jpg', 'image/jpeg', 100000,
@@ -251,7 +389,8 @@ async function seedGallery(pool: Pool): Promise<Seed> {
       CASE sequence % 5 WHEN 0 THEN 1200 WHEN 1 THEN 900 WHEN 2 THEN 1000 WHEN 3 THEN 1200 ELSE 1600 END,
       'derived/' || $1::text || '/attempt-' || sequence || '-' || gen_random_uuid() || '/thumb.jpg',
       'derived/' || $1::text || '/attempt-' || sequence || '-' || gen_random_uuid() || '/display.jpg',
-      'published', CURRENT_TIMESTAMP - (sequence || ' seconds')::interval
+      'published', CURRENT_TIMESTAMP - (sequence || ' seconds')::interval,
+      CURRENT_TIMESTAMP - (sequence || ' seconds')::interval
     FROM generate_series(1, 79) AS sequence
     RETURNING id`,
     [albumEventId],
@@ -259,8 +398,8 @@ async function seedGallery(pool: Pool): Promise<Seed> {
   const secondPhoto = await pool.query<{ id: string }>(
     `INSERT INTO photos (
       event_id, original_key, original_name, original_content_type, original_size_bytes,
-      width, height, thumbnail_key, display_key, status
-    ) VALUES ($1, $2, 'winter.jpg', 'image/jpeg', 100000, 1600, 1000, $3, $4, 'published')
+      width, height, thumbnail_key, display_key, status, published_at
+    ) VALUES ($1, $2, 'winter.jpg', 'image/jpeg', 100000, 1600, 1000, $3, $4, 'published', CURRENT_TIMESTAMP)
     RETURNING id`,
     [
       secondEventId,
@@ -272,8 +411,8 @@ async function seedGallery(pool: Pool): Promise<Seed> {
   const hidden = await pool.query<{ id: string }>(
     `INSERT INTO photos (
       event_id, original_key, original_name, original_content_type, original_size_bytes,
-      width, height, thumbnail_key, display_key, status
-    ) VALUES ($1, $2, 'hidden.jpg', 'image/jpeg', 100000, 1200, 800, $3, $4, 'hidden')
+      width, height, thumbnail_key, display_key, status, published_at
+    ) VALUES ($1, $2, 'hidden.jpg', 'image/jpeg', 100000, 1200, 800, $3, $4, 'hidden', CURRENT_TIMESTAMP)
     RETURNING id`,
     [
       albumEventId,
@@ -281,6 +420,14 @@ async function seedGallery(pool: Pool): Promise<Seed> {
       `derived/${albumEventId}/attempt-hidden-${randomUUID()}/thumb.jpg`,
       `derived/${albumEventId}/attempt-hidden-${randomUUID()}/display.jpg`,
     ],
+  );
+  const failed = await pool.query<{ id: string }>(
+    `INSERT INTO photos (
+      event_id, original_key, original_name, original_content_type, original_size_bytes,
+      width, height, status, safe_error
+    ) VALUES ($1, $2, 'failed.jpg', 'image/jpeg', 100000, 1200, 800, 'failed', '图片处理失败')
+    RETURNING id`,
+    [albumEventId, `originals/${albumEventId}/${randomUUID()}/source`],
   );
 
   const settingsId = randomUUID();
@@ -309,8 +456,42 @@ async function seedGallery(pool: Pool): Promise<Seed> {
     publishedIds: published.rows.map((row) => row.id),
     secondPhotoId: secondPhoto.rows[0]?.id ?? "",
     hiddenPhotoId: hidden.rows[0]?.id ?? "",
+    failedPhotoId: failed.rows[0]?.id ?? "",
     storageBefore,
   };
+}
+
+async function seedCatchUpPhotos(pool: Pool, eventId: string, count: number): Promise<{ lateId: string }> {
+  const ordinaryCount = count - 1;
+  await pool.query(
+    `INSERT INTO photos (
+      event_id, original_key, original_name, original_content_type, original_size_bytes,
+      width, height, thumbnail_key, display_key, status, created_at, published_at
+    )
+    SELECT $1::uuid, 'originals/' || $1::text || '/catchup-' || sequence || '-' || gen_random_uuid(),
+      'catchup-' || sequence || '.jpg', 'image/jpeg', 100000, 1600, 1000,
+      'derived/' || $1::text || '/catchup-' || sequence || '/thumb.jpg',
+      'derived/' || $1::text || '/catchup-' || sequence || '/display.jpg',
+      'published', CURRENT_TIMESTAMP - INTERVAL '1 day',
+      CURRENT_TIMESTAMP + (sequence * INTERVAL '1 millisecond')
+    FROM generate_series(1, $2::integer) AS sequence`,
+    [eventId, ordinaryCount],
+  );
+  const late = await pool.query<{ id: string }>(
+    `INSERT INTO photos (
+      event_id, original_key, original_name, original_content_type, original_size_bytes,
+      width, height, thumbnail_key, display_key, status, created_at, published_at
+    ) VALUES ($1, $2, 'late-old-upload.jpg', 'image/jpeg', 100000, 900, 1600, $3, $4,
+      'published', CURRENT_TIMESTAMP - INTERVAL '10 years', CURRENT_TIMESTAMP + INTERVAL '1 second')
+    RETURNING id`,
+    [
+      eventId,
+      `originals/${eventId}/late-${randomUUID()}`,
+      `derived/${eventId}/late-${randomUUID()}/thumb.jpg`,
+      `derived/${eventId}/late-${randomUUID()}/display.jpg`,
+    ],
+  );
+  return { lateId: late.rows[0]!.id };
 }
 
 async function cleanupGallery(pool: Pool, seed: Seed): Promise<void> {
