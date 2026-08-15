@@ -55,6 +55,7 @@ export function PhotoWall({
   const photosRef = useRef(photos);
   const rowsRef = useRef<ReturnType<typeof layoutJustified>>([]);
   const pollingRef = useRef(false);
+  const viewerGenerationRef = useRef(0);
   const gap = mobileGap ? 6 : 10;
   const targetHeight = containerWidth < 540 ? 150 : containerWidth < 1100 ? 220 : 260;
   const rows = useMemo(
@@ -193,23 +194,33 @@ export function PhotoWall({
       ?.getBoundingClientRect() ?? null;
   }, []);
 
+  const openViewer = useCallback((photoId: string, sourceRect: DOMRect) => {
+    viewerGenerationRef.current += 1;
+    setViewer({ activeId: photoId, originId: photoId, sourceRect });
+  }, []);
+
   const closeViewer = useCallback(async (originId: string) => {
+    const restorationGeneration = ++viewerGenerationRef.current;
+    const isCurrent = () => viewerGenerationRef.current === restorationGeneration;
     setViewer(null);
     const eligible = await fetch(
       `/api/public/photos/${encodeURIComponent(originId)}/image?variant=thumbnail`,
       { method: "HEAD", cache: "no-store" },
     ).then((response) => response.ok).catch(() => false);
+    if (!isCurrent()) return;
     const originIndex = photosRef.current.findIndex((photo) => photo.id === originId);
     if (eligible && originIndex >= 0) {
       const row = rowsRef.current.find((candidate) =>
         candidate.items.some((item) => item.id === originId),
       );
       if (row && wallRef.current) {
+        if (!isCurrent()) return;
         const wallTop = wallRef.current.getBoundingClientRect().top + window.scrollY;
         window.scrollTo({ top: Math.max(0, wallTop + row.top - window.innerHeight / 3) });
       }
       for (let frame = 0; frame < 3; frame += 1) {
         await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        if (!isCurrent()) return;
       }
       const origin = document.querySelector<HTMLButtonElement>(
         `[data-photo-id="${CSS.escape(originId)}"]`,
@@ -219,7 +230,7 @@ export function PhotoWall({
         return;
       }
     }
-    wallSectionRef.current?.focus();
+    if (isCurrent()) wallSectionRef.current?.focus();
   }, []);
 
   if (photos.length === 0) {
@@ -255,13 +266,7 @@ export function PhotoWall({
                   data-photo-id={photo.id}
                   aria-label={`打开照片 ${photos.findIndex((candidate) => candidate.id === photo.id) + 1}`}
                   style={{ width: photo.width, height: photo.height }}
-                  onClick={(event) => {
-                    setViewer({
-                      activeId: photo.id,
-                      originId: photo.id,
-                      sourceRect: event.currentTarget.getBoundingClientRect(),
-                    });
-                  }}
+                  onClick={(event) => openViewer(photo.id, event.currentTarget.getBoundingClientRect())}
                 >
                   <img
                     src={photo.thumbnailUrl}

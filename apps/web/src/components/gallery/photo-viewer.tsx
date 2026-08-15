@@ -37,8 +37,8 @@ export function PhotoViewer({
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pointerStart = useRef<number | null>(null);
-  const openingStarted = useRef(false);
   const animationRef = useRef<Animation | null>(null);
+  const animationGenerationRef = useRef(0);
   const closedRef = useRef(false);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
@@ -46,10 +46,14 @@ export function PhotoViewer({
     () => containRect(photo.width, photo.height, viewport.width, viewport.height),
     [photo.height, photo.width, viewport.height, viewport.width],
   );
-  const initialSource = useRef(source);
-  const initialTarget = useRef(targetRect);
   const duration = reducedMotion ? 120 : 360;
-  const renderedRect = phase === "opening" ? source : phase === "closing" ? closeMotion?.from ?? targetRect : targetRect;
+  const renderedRect = reducedMotion
+    ? targetRect
+    : phase === "opening"
+      ? source
+      : phase === "closing"
+        ? closeMotion?.from ?? targetRect
+        : targetRect;
 
   useEffect(() => {
     closeButtonRef.current?.focus();
@@ -67,11 +71,17 @@ export function PhotoViewer({
 
   useLayoutEffect(() => {
     const clone = cloneRef.current;
-    if (!clone || openingStarted.current) return;
-    openingStarted.current = true;
+    if (!clone || phase !== "opening") return;
+    const previousAnimation = animationRef.current;
+    const start = reducedMotion ? targetRect : toRect(clone.getBoundingClientRect());
+    const startOpacity = previousAnimation
+      ? Number.parseFloat(getComputedStyle(clone).opacity)
+      : 0;
+    previousAnimation?.cancel();
+    const generation = ++animationGenerationRef.current;
     const frames: Keyframe[] = reducedMotion
-      ? [{ opacity: 0 }, { opacity: 1 }]
-      : [rectFrame(initialSource.current), rectFrame(initialTarget.current)];
+      ? [{ opacity: startOpacity }, { opacity: 1 }]
+      : [rectFrame(start), rectFrame(targetRect)];
     const animation = clone.animate(frames, {
       duration,
       easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
@@ -80,18 +90,21 @@ export function PhotoViewer({
     animationRef.current = animation;
     void animation.finished
       .then(() => {
-        if (!closedRef.current) {
+        if (!closedRef.current && animationGenerationRef.current === generation) {
           animation.cancel();
           if (animationRef.current === animation) animationRef.current = null;
           setPhase((current) => current === "opening" ? "open" : current);
         }
       })
       .catch(() => undefined);
-    return () => {
-      animation.cancel();
-      openingStarted.current = false;
-    };
-  }, [duration, reducedMotion]);
+  }, [duration, phase, reducedMotion, targetRect]);
+
+  useEffect(() => () => {
+    animationGenerationRef.current += 1;
+    const animation = animationRef.current;
+    animation?.cancel();
+    if (animationRef.current === animation) animationRef.current = null;
+  }, []);
 
   useLayoutEffect(() => {
     if (phase !== "closing" || !closeMotion || !cloneRef.current) return;
@@ -103,6 +116,7 @@ export function PhotoViewer({
       easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
       fill: "both",
     });
+    animationGenerationRef.current += 1;
     animationRef.current = animation;
     void animation.finished
       .then(() => {
@@ -124,13 +138,22 @@ export function PhotoViewer({
   const requestClose = useCallback(() => {
     if (phase === "closing") return;
     const clone = cloneRef.current;
-    const current = clone ? toRect(clone.getBoundingClientRect()) : targetRect;
+    const current = reducedMotion
+      ? targetRect
+      : clone
+        ? toRect(clone.getBoundingClientRect())
+        : targetRect;
     const currentOrigin = getOriginRect(originId);
-    const destination = currentOrigin ? toRect(currentOrigin) : source;
+    const destination = reducedMotion
+      ? targetRect
+      : currentOrigin
+        ? toRect(currentOrigin)
+        : source;
+    animationGenerationRef.current += 1;
     animationRef.current?.cancel();
     setCloseMotion({ from: current, to: destination });
     setPhase("closing");
-  }, [getOriginRect, originId, phase, source, targetRect]);
+  }, [getOriginRect, originId, phase, reducedMotion, source, targetRect]);
 
   return (
     <div

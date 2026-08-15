@@ -15,6 +15,7 @@ type Seed = {
   publishedIds: string[];
   secondPhotoId: string;
   hiddenPhotoId: string;
+  restoredPhotoId: string;
   failedPhotoId: string;
   storageBefore: Record<string, unknown> | undefined;
 };
@@ -30,8 +31,27 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
   try {
     await page.addInitScript(() => {
       const nativeSetInterval = window.setInterval.bind(window);
-      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) =>
-        nativeSetInterval(handler, timeout === 10_000 ? 150 : timeout, ...args)) as typeof window.setInterval;
+      const nativeCancel = Animation.prototype.cancel;
+      Animation.prototype.cancel = function cancelWithViewerMeasurement() {
+        const target = (this.effect as KeyframeEffect | null)?.target;
+        if (target instanceof HTMLElement && target.matches("[data-viewer-clone]")) {
+          const rect = target.getBoundingClientRect();
+          target.dataset.cancelledLeft = String(rect.left);
+          target.dataset.cancelledTop = String(rect.top);
+          target.dataset.cancelledWidth = String(rect.width);
+          target.dataset.cancelledHeight = String(rect.height);
+        }
+        return nativeCancel.call(this);
+      };
+      window.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        if (timeout === 10_000) {
+          (window as typeof window & { __runGalleryPoll?: () => void }).__runGalleryPoll = () => {
+            if (typeof handler === "function") handler(...args);
+          };
+          return nativeSetInterval(handler, 60_000, ...args);
+        }
+        return nativeSetInterval(handler, timeout, ...args);
+      }) as typeof window.setInterval;
     });
     await interceptFakeAssets(page);
 
@@ -111,8 +131,8 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       return { indices, visible };
     });
     expect(overscan.visible.length).toBeGreaterThan(0);
-    expect(Math.min(...overscan.indices)).toBeGreaterThanOrEqual(Math.min(...overscan.visible) - 2);
-    expect(Math.max(...overscan.indices)).toBeLessThanOrEqual(Math.max(...overscan.visible) + 2);
+    expect(Math.min(...overscan.indices)).toBe(Math.min(...overscan.visible) - 2);
+    expect(Math.max(...overscan.indices)).toBe(Math.max(...overscan.visible) + 2);
 
     await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
       "data-loaded-photo-count",
@@ -163,6 +183,25 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       80,
     );
 
+    await pool.query(
+      `UPDATE photos
+       SET status = 'published', published_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND status = 'hidden'`,
+      [seed.restoredPhotoId],
+    );
+    await page.evaluate(() =>
+      (window as typeof window & { __runGalleryPoll?: () => void }).__runGalleryPoll?.(),
+    );
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
+      "data-loaded-photo-count",
+      "81",
+      { timeout: 3_000 },
+    );
+    const restoredFirst = await request.get(`/api/public/events/${seed.albumSlug}/photos?limit=60`);
+    expect(((await restoredFirst.json()) as { photos: Array<{ id: string }> }).photos[0]?.id).toBe(
+      seed.restoredPhotoId,
+    );
+
     const firstThumbnail = page.locator("[data-photo-id]").first();
     const firstId = await firstThumbnail.getAttribute("data-photo-id");
     if (!firstId) throw new Error("Expected a rendered origin photo");
@@ -173,6 +212,89 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     await firstThumbnail.click();
     const dialog = page.getByRole("dialog", { name: "照片查看器" });
     const clone = page.locator("[data-viewer-clone]");
+    const openingBeforeResize = await clone.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        phase: element.getAttribute("data-phase"),
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        targetWidth: Number(element.getAttribute("data-target-width")),
+      };
+    });
+    expect(openingBeforeResize.phase).toBe("opening");
+    await page.setViewportSize({ width: 1040, height: 660 });
+    await page.evaluate(() => window.dispatchEvent(new Event("orientationchange")));
+    await expect.poll(() => clone.getAttribute("data-target-width")).not.toBe(
+      String(openingBeforeResize.targetWidth),
+    );
+    const openingRetarget = await clone.evaluate((element) => {
+      const frameRect = (frame: ComputedKeyframe) => ({
+        left: Number.parseFloat(String(frame.left)),
+        top: Number.parseFloat(String(frame.top)),
+        width: Number.parseFloat(String(frame.width)),
+        height: Number.parseFloat(String(frame.height)),
+      });
+      const target = {
+        left: Number(element.getAttribute("data-target-left")),
+        top: Number(element.getAttribute("data-target-top")),
+        width: Number(element.getAttribute("data-target-width")),
+        height: Number(element.getAttribute("data-target-height")),
+      };
+      const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
+      const frames = effect?.getKeyframes() ?? [];
+      const first = frames[0];
+      const last = frames.at(-1);
+      return {
+        target,
+        cancelled: {
+          left: Number(element.getAttribute("data-cancelled-left")),
+          top: Number(element.getAttribute("data-cancelled-top")),
+          width: Number(element.getAttribute("data-cancelled-width")),
+          height: Number(element.getAttribute("data-cancelled-height")),
+        },
+        first: first ? frameRect(first) : null,
+        last: last ? frameRect(last) : null,
+      };
+    });
+    expect(openingRetarget.first).not.toBeNull();
+    expectRectsClose(openingRetarget.first!, openingRetarget.cancelled, 0.1);
+    expect(openingRetarget.last).toEqual(openingRetarget.target);
+    await page.evaluate(() => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
+      window.dispatchEvent(new Event("orientationchange"));
+    });
+    await expect.poll(() => clone.getAttribute("data-target-width")).not.toBe(
+      String(openingRetarget.target.width),
+    );
+    const orientationRetarget = await clone.evaluate((element) => {
+      const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
+      const frames = effect?.getKeyframes() ?? [];
+      const frameRect = (frame: ComputedKeyframe) => ({
+        left: Number.parseFloat(String(frame.left)),
+        top: Number.parseFloat(String(frame.top)),
+        width: Number.parseFloat(String(frame.width)),
+        height: Number.parseFloat(String(frame.height)),
+      });
+      return {
+        target: {
+          left: Number(element.getAttribute("data-target-left")),
+          top: Number(element.getAttribute("data-target-top")),
+          width: Number(element.getAttribute("data-target-width")),
+          height: Number(element.getAttribute("data-target-height")),
+        },
+        cancelled: {
+          left: Number(element.getAttribute("data-cancelled-left")),
+          top: Number(element.getAttribute("data-cancelled-top")),
+          width: Number(element.getAttribute("data-cancelled-width")),
+          height: Number(element.getAttribute("data-cancelled-height")),
+        },
+        first: frames[0] ? frameRect(frames[0]) : null,
+        last: frames.at(-1) ? frameRect(frames.at(-1)!) : null,
+      };
+    });
+    expect(orientationRetarget.first).not.toBeNull();
+    expectRectsClose(orientationRetarget.first!, orientationRetarget.cancelled, 0.1);
+    expect(orientationRetarget.last).toEqual(orientationRetarget.target);
     await expect(dialog).toBeVisible();
     await expect(clone).toHaveAttribute("data-motion", "rect");
     await expect(clone).toHaveAttribute("data-duration", "360");
@@ -203,14 +325,6 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     );
 
     await expect(clone).toHaveAttribute("data-phase", "open");
-    const targetBeforeResize = await clone.evaluate((element) => ({
-      left: Number(element.getAttribute("data-target-left")),
-      top: Number(element.getAttribute("data-target-top")),
-      width: Number(element.getAttribute("data-target-width")),
-      height: Number(element.getAttribute("data-target-height")),
-    }));
-    await page.setViewportSize({ width: 1040, height: 660 });
-    await expect.poll(() => clone.getAttribute("data-target-width")).not.toBe(String(targetBeforeResize.width));
     const resizedGeometry = await clone.evaluate((element) => {
       const cloneRect = element.getBoundingClientRect();
       const neighbor = document.querySelector<HTMLElement>("[data-viewer-neighbor]");
@@ -220,6 +334,9 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
 
     const loadedBeforeCatchUp = Number(await page.locator("[data-gallery-focus-fallback]").getAttribute("data-loaded-photo-count"));
     const catchUp = await seedCatchUpPhotos(pool, seed.albumEventId, 66);
+    await page.evaluate(() =>
+      (window as typeof window & { __runGalleryPoll?: () => void }).__runGalleryPoll?.(),
+    );
     await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
       "data-loaded-photo-count",
       String(loadedBeforeCatchUp + 66),
@@ -253,17 +370,48 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     const interruptOrigin = originThumbnail;
     await interruptOrigin.click();
     await page.waitForTimeout(40);
-    const interruptedRect = await clone.boundingBox();
-    await page.keyboard.press("Escape");
+    const interruptedRect = await dialog.evaluate((container) => {
+      const rect = container.querySelector<HTMLElement>("[data-viewer-clone]")!.getBoundingClientRect();
+      container.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    });
+    await expect(clone).toHaveAttribute("data-phase", "closing");
     const closeStart = await clone.evaluate((element) => ({
       left: Number(element.getAttribute("data-close-start-left")),
       top: Number(element.getAttribute("data-close-start-top")),
       width: Number(element.getAttribute("data-close-start-width")),
       height: Number(element.getAttribute("data-close-start-height")),
     }));
-    expect(Math.abs(closeStart.left - (interruptedRect?.x ?? 0))).toBeLessThan(30);
-    expect(Math.abs(closeStart.top - (interruptedRect?.y ?? 0))).toBeLessThan(30);
-    expect(Math.abs(closeStart.width - (interruptedRect?.width ?? 0))).toBeLessThan(30);
+    expect(Math.abs(closeStart.left - interruptedRect.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(closeStart.top - interruptedRect.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(closeStart.width - interruptedRect.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(closeStart.height - interruptedRect.height)).toBeLessThanOrEqual(1);
+    await expect(dialog).toBeHidden();
+
+    const replacementId = await page.locator("[data-photo-id]").evaluateAll(
+      (elements, excludedId) => elements.map((element) => element.getAttribute("data-photo-id")).find((id) => id && id !== excludedId) ?? null,
+      firstId,
+    );
+    if (!replacementId) throw new Error("Expected a second rendered photo for focus supersession");
+    const replacementOrigin = page.locator(`[data-photo-id="${replacementId}"]`);
+    await interruptOrigin.click();
+    await expect(clone).toHaveAttribute("data-phase", "open");
+    await page.route(
+      `**/api/public/photos/${firstId}/image?variant=thumbnail`,
+      async (route) => {
+        if (route.request().method() !== "HEAD") return route.continue();
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return route.continue();
+      },
+      { times: 1 },
+    );
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await replacementOrigin.click();
+    await expect(dialog).toHaveAttribute("data-active-photo-id", replacementId);
+    await page.waitForTimeout(900);
+    expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
     await interruptOrigin.click();
@@ -316,10 +464,17 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     await firstThumbnail.click();
     await expect(clone).toHaveAttribute("data-motion", "opacity");
     await expect(clone).toHaveAttribute("data-duration", "120");
-    const animatedProperties = await clone.evaluate((element) => {
+    const reducedOpening = await clone.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const target = {
+        left: Number(element.getAttribute("data-target-left")),
+        top: Number(element.getAttribute("data-target-top")),
+        width: Number(element.getAttribute("data-target-width")),
+        height: Number(element.getAttribute("data-target-height")),
+      };
       const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
       const frames = effect?.getKeyframes() ?? [];
-      return Array.from(
+      const properties = Array.from(
         new Set(
           frames.flatMap((frame) =>
             Object.keys(frame).filter(
@@ -328,9 +483,36 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
           ),
         ),
       );
+      const neighbor = document.querySelector<HTMLElement>("[data-viewer-neighbor]");
+      return {
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        target,
+        properties,
+        opacities: frames.map((frame) => Number(frame.opacity)),
+        neighborTransform: neighbor ? getComputedStyle(neighbor).transform : null,
+      };
     });
-    expect(animatedProperties).toEqual(["opacity"]);
+    expectRectsClose(reducedOpening.rect, reducedOpening.target, 0.05);
+    expect(reducedOpening.properties).toEqual(["opacity"]);
+    expect(reducedOpening.opacities).toEqual([0, 1]);
+    expect(reducedOpening.neighborTransform).toBe("none");
     await page.keyboard.press("Escape");
+    await expect(clone).toHaveAttribute("data-phase", "closing");
+    const reducedClosing = await clone.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
+      const frames = effect?.getKeyframes() ?? [];
+      return {
+        rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+        opacities: frames.map((frame) => Number(frame.opacity)),
+        properties: Array.from(new Set(frames.flatMap((frame) =>
+          Object.keys(frame).filter((key) => !["offset", "computedOffset", "easing", "composite"].includes(key)),
+        ))),
+      };
+    });
+    expectRectsClose(reducedClosing.rect, reducedOpening.target, 0.05);
+    expect(reducedClosing.properties).toEqual(["opacity"]);
+    expect(reducedClosing.opacities).toEqual([1, 0]);
     await expect(dialog).toBeHidden();
   } finally {
     await cleanupGallery(pool, seed);
@@ -421,6 +603,20 @@ async function seedGallery(pool: Pool): Promise<Seed> {
       `derived/${albumEventId}/attempt-hidden-${randomUUID()}/display.jpg`,
     ],
   );
+  const restored = await pool.query<{ id: string }>(
+    `INSERT INTO photos (
+      event_id, original_key, original_name, original_content_type, original_size_bytes,
+      width, height, thumbnail_key, display_key, status, created_at, published_at
+    ) VALUES ($1, $2, 'restored.jpg', 'image/jpeg', 100000, 1400, 900, $3, $4,
+      'hidden', CURRENT_TIMESTAMP - INTERVAL '10 years', '2020-01-01T00:00:00Z')
+    RETURNING id`,
+    [
+      albumEventId,
+      `originals/${albumEventId}/${randomUUID()}/source`,
+      `derived/${albumEventId}/attempt-restored-${randomUUID()}/thumb.jpg`,
+      `derived/${albumEventId}/attempt-restored-${randomUUID()}/display.jpg`,
+    ],
+  );
   const failed = await pool.query<{ id: string }>(
     `INSERT INTO photos (
       event_id, original_key, original_name, original_content_type, original_size_bytes,
@@ -456,6 +652,7 @@ async function seedGallery(pool: Pool): Promise<Seed> {
     publishedIds: published.rows.map((row) => row.id),
     secondPhotoId: secondPhoto.rows[0]?.id ?? "",
     hiddenPhotoId: hidden.rows[0]?.id ?? "",
+    restoredPhotoId: restored.rows[0]?.id ?? "",
     failedPhotoId: failed.rows[0]?.id ?? "",
     storageBefore,
   };
@@ -473,7 +670,7 @@ async function seedCatchUpPhotos(pool: Pool, eventId: string, count: number): Pr
       'derived/' || $1::text || '/catchup-' || sequence || '/thumb.jpg',
       'derived/' || $1::text || '/catchup-' || sequence || '/display.jpg',
       'published', CURRENT_TIMESTAMP - INTERVAL '1 day',
-      CURRENT_TIMESTAMP + (sequence * INTERVAL '1 millisecond')
+      CURRENT_TIMESTAMP - (($2::integer - sequence + 1) * INTERVAL '1 millisecond')
     FROM generate_series(1, $2::integer) AS sequence`,
     [eventId, ordinaryCount],
   );
@@ -482,7 +679,7 @@ async function seedCatchUpPhotos(pool: Pool, eventId: string, count: number): Pr
       event_id, original_key, original_name, original_content_type, original_size_bytes,
       width, height, thumbnail_key, display_key, status, created_at, published_at
     ) VALUES ($1, $2, 'late-old-upload.jpg', 'image/jpeg', 100000, 900, 1600, $3, $4,
-      'published', CURRENT_TIMESTAMP - INTERVAL '10 years', CURRENT_TIMESTAMP + INTERVAL '1 second')
+      'published', CURRENT_TIMESTAMP - INTERVAL '10 years', CURRENT_TIMESTAMP)
     RETURNING id`,
     [
       eventId,
@@ -543,4 +740,15 @@ function expiryFromSignedUrl(location: string | undefined): number {
   const value = url.searchParams.get("Expires") ?? url.searchParams.get("expires");
   if (!value) throw new Error(`Signed URL did not include an expiry: ${location}`);
   return Number(value);
+}
+
+function expectRectsClose(
+  actual: { left: number; top: number; width: number; height: number },
+  expected: { left: number; top: number; width: number; height: number },
+  tolerance: number,
+): void {
+  expect(Math.abs(actual.left - expected.left)).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.top - expected.top)).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.width - expected.width)).toBeLessThanOrEqual(tolerance);
+  expect(Math.abs(actual.height - expected.height)).toBeLessThanOrEqual(tolerance);
 }

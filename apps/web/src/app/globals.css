@@ -282,6 +282,6 @@ select {
 @media (prefers-reduced-motion: reduce) {
   .viewer-neighbor {
     filter: none;
-    transform: translateX(var(--neighbor-shift));
+    transform: none;
   }
 }

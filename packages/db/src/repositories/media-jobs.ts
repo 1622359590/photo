@@ -213,7 +213,12 @@ export async function setPhotoVisibility(
        WHEN $2 AND status = 'hidden' THEN 'published'::photo_status
        WHEN NOT $2 AND status = 'published' THEN 'hidden'::photo_status
        ELSE status
-     END, updated_at = CURRENT_TIMESTAMP
+     END,
+     published_at = CASE
+       WHEN $2 AND status = 'hidden' THEN CURRENT_TIMESTAMP
+       ELSE published_at
+     END,
+     updated_at = CURRENT_TIMESTAMP
      WHERE id = $1 AND status IN ('published', 'hidden')`,
     [photoId, visible],
   );
