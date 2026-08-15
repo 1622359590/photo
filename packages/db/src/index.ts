@@ -39,3 +39,15 @@ export {
   rescheduleRejectedUploadCleanup,
   type RejectedUploadCleanupRecord,
 } from "./repositories/rejected-upload-cleanup";
+export {
+  completeJob,
+  failJob,
+  findPhotoOriginal,
+  leaseNextJob,
+  listEventPhotos,
+  retryPhotoJob,
+  setPhotoVisibility,
+  type AdminPhotoRecord,
+  type CompletedMedia,
+  type MediaJobRecord,
+} from "./repositories/media-jobs";

@@ -17,11 +17,12 @@ export type SignedPutRequest = {
 };
 
 export type OssAdapter = {
-  put(objectKey: string, body: string): Promise<unknown>;
+  put(objectKey: string, body: string | Buffer): Promise<unknown>;
   head(objectKey: string): Promise<unknown>;
   get(objectKey: string): Promise<unknown>;
   delete(objectKey: string): Promise<unknown>;
   signPut(request: SignedPutRequest): Promise<{ url: string }>;
+  signGet(request: { objectKey: string; expiresAt: Date }): Promise<{ url: string }>;
 };
 
 export function createOssAdapter(settings: StorageConnectionSettings): OssAdapter {
@@ -48,6 +49,10 @@ export function createOssAdapter(settings: StorageConnectionSettings): OssAdapte
           "Content-Type": headers["Content-Type"],
         }),
       };
+    },
+    async signGet({ objectKey, expiresAt }) {
+      const seconds = Math.max(1, Math.ceil((expiresAt.getTime() - Date.now()) / 1_000));
+      return { url: client.signatureUrl(objectKey, { method: "GET", expires: seconds }) };
     },
   };
 }

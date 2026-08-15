@@ -1,4 +1,5 @@
 import { getEventById } from "@team-photo/db";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { EventForm } from "@/app/admin/events/new/page";
@@ -24,6 +25,7 @@ export default async function EditEventPage({
         defaults={event}
       />
       <UploadLinkCards eventId={event.id} />
+      <p><Link href={`/admin/events/${event.id}/photos`}>管理照片</Link></p>
     </main>
   );
 }

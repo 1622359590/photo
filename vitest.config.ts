@@ -18,6 +18,7 @@ export default defineConfig({
           name: "unit",
           include: [
             "tests/unit/**/*.test.ts",
+            "apps/worker/tests/unit/**/*.test.ts",
             "packages/*/tests/unit/**/*.test.ts",
             "packages/oss/tests/**/*.test.ts",
           ],

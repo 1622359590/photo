@@ -1,0 +1,16 @@
+{
+  "name": "@team-photo/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "tsx src/index.ts"
+  },
+  "dependencies": {
+    "@team-photo/db": "workspace:*",
+    "@team-photo/oss": "workspace:*",
+    "sharp": "0.35.3"
+  }
+}
