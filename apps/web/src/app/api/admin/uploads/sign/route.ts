@@ -1,4 +1,4 @@
-import { issueSignedPut } from "@team-photo/oss";
+import { isAllowedUploadType, issueSignedPut } from "@team-photo/oss";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -17,6 +17,12 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) {
     return NextResponse.json(
       { fieldErrors: parsed.error.flatten().fieldErrors },
+      { status: 400 },
+    );
+  }
+  if (!isAllowedUploadType(parsed.data.contentType.toLowerCase(), parsed.data.fileName)) {
+    return NextResponse.json(
+      { fieldErrors: { contentType: ["不支持的文件类型"] } },
       { status: 400 },
     );
   }

@@ -5,6 +5,23 @@ import { decryptSecret, masterKeyFromBase64 } from "./settings-crypto";
 
 const signedPutLifetimeMs = 15 * 60 * 1_000;
 
+const standardUploadContentTypes = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
+
+const rawUploadContentTypes = new Set([
+  "image/x-adobe-dng",
+  "image/x-canon-cr2",
+  "image/x-nikon-nef",
+  "image/x-sony-arw",
+]);
+
+const rawFileExtensions = new Set([".dng", ".cr2", ".nef", ".arw"]);
+
 export type IssueSignedPutInput = {
   eventId: string;
   fileName: string;
@@ -48,12 +65,15 @@ export function createSignedPutIssuer<Settings extends SignableStorageSettings>(
     if (input.sizeBytes > settings.maxFileBytes) {
       throw new Error("文件超过存储设置的大小上限");
     }
-    if (!input.contentType.trim()) throw new Error("文件类型无效");
+    const contentType = input.contentType.trim().toLowerCase();
+    if (!isAllowedUploadType(contentType, input.fileName)) {
+      throw new Error("不支持的文件类型");
+    }
 
     const issuedAt = now();
     const expiresAt = new Date(issuedAt.getTime() + signedPutLifetimeMs);
     const objectKey = `originals/${event.id}/${newUuid()}/source`;
-    const headers = { "Content-Type": input.contentType };
+    const headers = { "Content-Type": contentType };
     const signed = await dependencies.signPut({ objectKey, headers, expiresAt, settings });
 
     return {
@@ -63,6 +83,18 @@ export function createSignedPutIssuer<Settings extends SignableStorageSettings>(
       expiresAt: expiresAt.toISOString(),
     };
   };
+}
+
+export function isAllowedUploadType(contentType: string, fileName: string): boolean {
+  if (standardUploadContentTypes.has(contentType) || rawUploadContentTypes.has(contentType)) {
+    return true;
+  }
+  return contentType === "application/octet-stream" && hasRawExtension(fileName);
+}
+
+function hasRawExtension(fileName: string): boolean {
+  const normalizedFileName = fileName.trim().toLowerCase();
+  return [...rawFileExtensions].some((extension) => normalizedFileName.endsWith(extension));
 }
 
 export async function issueSignedPut(input: IssueSignedPutInput): Promise<{

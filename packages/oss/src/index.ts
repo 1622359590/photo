@@ -18,6 +18,7 @@ export {
 } from "./settings-crypto";
 export {
   createSignedPutIssuer,
+  isAllowedUploadType,
   issueSignedPut,
   type IssueSignedPutInput,
 } from "./signed-put";

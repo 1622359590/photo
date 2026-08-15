@@ -77,4 +77,71 @@ describe("signed direct PUT issuance", () => {
       }),
     ).rejects.toThrow("当前活动已暂停上传");
   });
+
+  it.each([
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+  ])("accepts the standard upload type %s", async (contentType) => {
+    const issueSignedPut = createIssuer();
+
+    await expect(
+      issueSignedPut({
+        eventId: "event-1",
+        fileName: `camera.${contentType.slice("image/".length)}`,
+        contentType,
+        sizeBytes: 10_000,
+      }),
+    ).resolves.toMatchObject({ headers: { "Content-Type": contentType } });
+  });
+
+  it.each([
+    ["camera.dng", "image/x-adobe-dng"],
+    ["camera.cr2", "image/x-canon-cr2"],
+    ["camera.nef", "image/x-nikon-nef"],
+    ["camera.arw", "image/x-sony-arw"],
+    ["camera.DNG", "application/octet-stream"],
+    ["camera.CR2", "application/octet-stream"],
+    ["camera.NEF", "application/octet-stream"],
+    ["camera.ARW", "application/octet-stream"],
+  ])("accepts deliberate RAW upload combination %s / %s", async (fileName, contentType) => {
+    const issueSignedPut = createIssuer();
+
+    await expect(
+      issueSignedPut({
+        eventId: "event-1",
+        fileName,
+        contentType,
+        sizeBytes: 10_000,
+      }),
+    ).resolves.toMatchObject({ headers: { "Content-Type": contentType } });
+  });
+
+  it("rejects text/html before signing", async () => {
+    const issueSignedPut = createIssuer();
+
+    await expect(
+      issueSignedPut({
+        eventId: "event-1",
+        fileName: "payload.html",
+        contentType: "text/html",
+        sizeBytes: 10_000,
+      }),
+    ).rejects.toThrow("不支持的文件类型");
+  });
+
+  it("rejects arbitrary executable octet-stream uploads before signing", async () => {
+    const issueSignedPut = createIssuer();
+
+    await expect(
+      issueSignedPut({
+        eventId: "event-1",
+        fileName: "payload.exe",
+        contentType: "application/octet-stream",
+        sizeBytes: 10_000,
+      }),
+    ).rejects.toThrow("不支持的文件类型");
+  });
 });
