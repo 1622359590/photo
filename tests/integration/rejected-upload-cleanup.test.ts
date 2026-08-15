@@ -4,7 +4,12 @@ import { Pool, type PoolClient } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runMigrations } from "../../packages/db/src/migrate";
-import { enqueueRejectedUploadCleanup } from "../../packages/db/src/repositories/rejected-upload-cleanup";
+import {
+  completeRejectedUploadCleanup,
+  enqueueRejectedUploadCleanup,
+  leaseNextRejectedUploadCleanup,
+  rescheduleRejectedUploadCleanup,
+} from "../../packages/db/src/repositories/rejected-upload-cleanup";
 
 const databaseUrl = process.env.DATABASE_URL;
 const schema = `rejected_cleanup_${randomUUID().replaceAll("-", "")}`;
@@ -55,6 +60,39 @@ describe("rejected upload cleanup repository", () => {
         "SELECT count(*)::text AS count, max(attempts)::int AS attempts, max(available_at) AS available_at FROM rejected_upload_cleanups",
       );
       expect(rows[0]).toMatchObject({ count: "1", attempts: 2, available_at: expect.any(Date) });
+    });
+  });
+
+  it("reclaims an expired cleanup lease and rejects the previous owner's completion or reschedule", async () => {
+    await inSchema(async (client) => {
+      const settings = "00000000-0000-4000-8000-000000000011";
+      const created = await enqueueRejectedUploadCleanup(
+        { objectKey: "originals/event-2/rejected/source", storageSettingsId: settings, safeError: "delete failed" },
+        client,
+      );
+      await client.query("UPDATE rejected_upload_cleanups SET status = 'completed' WHERE id <> $1", [created.id]);
+      const first = await leaseNextRejectedUploadCleanup(
+        { leaseOwner: "worker-a", leaseExpiresAt: new Date(Date.now() + 60_000) },
+        client,
+      );
+      expect(first).toMatchObject({ id: created.id, leaseOwner: "worker-a" });
+      await client.query(
+        "UPDATE rejected_upload_cleanups SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = $1",
+        [created.id],
+      );
+      const recovered = await leaseNextRejectedUploadCleanup(
+        { leaseOwner: "worker-b", leaseExpiresAt: new Date(Date.now() + 60_000) },
+        client,
+      );
+      expect(recovered).toMatchObject({ id: created.id, leaseOwner: "worker-b", status: "processing" });
+      expect(await completeRejectedUploadCleanup({ id: created.id, leaseOwner: "worker-a" }, client)).toBe(false);
+      expect(await rescheduleRejectedUploadCleanup({
+        id: created.id,
+        leaseOwner: "worker-a",
+        availableAt: new Date(),
+        safeError: "stale worker",
+      }, client)).toBe(false);
+      expect(await completeRejectedUploadCleanup({ id: created.id, leaseOwner: "worker-b" }, client)).toBe(true);
     });
   });
 });

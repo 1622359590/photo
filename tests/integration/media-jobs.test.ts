@@ -92,8 +92,8 @@ describe("media job repository", () => {
     expect(leased?.id).toBe(original.jobId);
 
     const result = { thumbnailKey: "derived/thumb.jpg", displayKey: "derived/display.jpg", width: 1600, height: 900 };
-    await inSchema((client) => completeJob(original.jobId, result, client));
-    await inSchema((client) => completeJob(original.jobId, result, client));
+    await inSchema((client) => completeJob(original.jobId, "worker-a", result, client));
+    await inSchema((client) => completeJob(original.jobId, "worker-a", result, client));
     const published = await inSchema((client) =>
       client.query<{ count: string }>("SELECT count(*)::text AS count FROM photos WHERE status = 'published'"),
     );
@@ -101,12 +101,28 @@ describe("media job repository", () => {
     expect(published.rows[0]?.count).toBe("1");
   });
 
+  it("rejects stale worker completion and failure after another worker re-leases the job", async () => {
+    const original = await inSchema((client) => createPhoto(client, "stale-worker"));
+    const first = await inSchema((client) => leaseNextJob("worker-a", 30, client));
+    expect(first).toMatchObject({ id: original.jobId, leaseOwner: "worker-a" });
+    await inSchema((client) =>
+      client.query("UPDATE media_jobs SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = $1", [original.jobId]),
+    );
+    const second = await inSchema((client) => leaseNextJob("worker-b", 30, client));
+    expect(second).toMatchObject({ id: original.jobId, leaseOwner: "worker-b" });
+
+    const result = { thumbnailKey: "derived/thumb.jpg", displayKey: "derived/display.jpg", width: 1600, height: 900 };
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-a", result, client))).toBe(false);
+    expect(await inSchema((client) => failJob(original.jobId, "worker-a", "图片处理失败", client))).toBe(false);
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-b", result, client))).toBe(true);
+  });
+
   it("fails permanently after three attempts and manual retry clears the error", async () => {
     const original = await inSchema((client) => createPhoto(client, "retry"));
     for (const workerId of ["worker-1", "worker-2", "worker-3"]) {
       const job = await inSchema((client) => leaseNextJob(workerId, 30, client));
       expect(job?.id).toBe(original.jobId);
-      await inSchema((client) => failJob(original.jobId, "图片处理失败", client));
+      await inSchema((client) => failJob(original.jobId, workerId, "图片处理失败", client));
       if (workerId !== "worker-3") {
         await inSchema((client) =>
           client.query("UPDATE media_jobs SET available_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = $1", [original.jobId]),

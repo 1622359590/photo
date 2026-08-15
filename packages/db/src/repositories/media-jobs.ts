@@ -90,43 +90,50 @@ export async function leaseNextJob(
 
 export async function completeJob(
   jobId: string,
+  leaseOwner: string,
   result: CompletedMedia,
   client?: PoolClient,
 ): Promise<boolean> {
-  if (client) return complete(client, jobId, result);
-  return withTransaction((transaction) => complete(transaction, jobId, result));
+  if (client) return complete(client, jobId, leaseOwner, result);
+  return withTransaction((transaction) => complete(transaction, jobId, leaseOwner, result));
 }
 
-async function complete(client: PoolClient, jobId: string, result: CompletedMedia): Promise<boolean> {
+async function complete(
+  client: PoolClient,
+  jobId: string,
+  leaseOwner: string,
+  result: CompletedMedia,
+): Promise<boolean> {
   const completed = await client.query(
     `WITH finished AS (
       UPDATE media_jobs
       SET status = 'completed', lease_owner = NULL, lease_expires_at = NULL,
           last_error = NULL, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1 AND status = 'processing'
+      WHERE id = $1 AND status = 'processing' AND lease_owner = $2 AND lease_expires_at > CURRENT_TIMESTAMP
       RETURNING photo_id
     )
     UPDATE photos p
-    SET thumbnail_key = $2, display_key = $3, width = $4, height = $5,
+    SET thumbnail_key = $3, display_key = $4, width = $5, height = $6,
         status = CASE WHEN p.status = 'hidden' THEN 'hidden'::photo_status ELSE 'published'::photo_status END,
         safe_error = NULL, updated_at = CURRENT_TIMESTAMP
     FROM finished
     WHERE p.id = finished.photo_id`,
-    [jobId, result.thumbnailKey, result.displayKey, result.width, result.height],
+    [jobId, leaseOwner, result.thumbnailKey, result.displayKey, result.width, result.height],
   );
   return completed.rowCount === 1;
 }
 
 export async function failJob(
   jobId: string,
+  leaseOwner: string,
   safeMessage: string,
   client?: PoolClient,
 ): Promise<boolean> {
-  if (client) return fail(client, jobId, safeMessage);
-  return withTransaction((transaction) => fail(transaction, jobId, safeMessage));
+  if (client) return fail(client, jobId, leaseOwner, safeMessage);
+  return withTransaction((transaction) => fail(transaction, jobId, leaseOwner, safeMessage));
 }
 
-async function fail(client: PoolClient, jobId: string, safeMessage: string): Promise<boolean> {
+async function fail(client: PoolClient, jobId: string, leaseOwner: string, safeMessage: string): Promise<boolean> {
   const failed = await client.query(
     `WITH changed AS (
       UPDATE media_jobs
@@ -135,16 +142,16 @@ async function fail(client: PoolClient, jobId: string, safeMessage: string): Pro
             WHEN attempts >= 3 THEN available_at
             ELSE CURRENT_TIMESTAMP + (LEAST(300, POWER(2, attempts)::integer) * INTERVAL '1 second')
           END,
-          lease_owner = NULL, lease_expires_at = NULL, last_error = $2, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $1 AND status = 'processing'
+          lease_owner = NULL, lease_expires_at = NULL, last_error = $3, updated_at = CURRENT_TIMESTAMP
+      WHERE id = $1 AND status = 'processing' AND lease_owner = $2 AND lease_expires_at > CURRENT_TIMESTAMP
       RETURNING photo_id, attempts
     )
     UPDATE photos p
     SET status = CASE WHEN changed.attempts >= 3 THEN 'failed'::photo_status ELSE 'uploaded'::photo_status END,
-        safe_error = $2, updated_at = CURRENT_TIMESTAMP
+        safe_error = $3, updated_at = CURRENT_TIMESTAMP
     FROM changed
     WHERE p.id = changed.photo_id`,
-    [jobId, safeMessage],
+    [jobId, leaseOwner, safeMessage],
   );
   return failed.rowCount === 1;
 }

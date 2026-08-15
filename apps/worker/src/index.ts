@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { processNextMediaJob, processNextRejectedUploadCleanup } from "./processor";
+import { processAvailableWork as processWorkerIteration } from "./orchestration";
 
 const workerId = `media-worker-${process.pid}-${randomUUID()}`;
 let stopping = false;
@@ -8,17 +9,21 @@ let currentWork: Promise<unknown> | null = null;
 
 async function main(): Promise<void> {
   while (!stopping) {
-    currentWork = processAvailableWork();
+    currentWork = runAvailableWork();
     const processed = await currentWork;
     currentWork = null;
     if (!processed && !stopping) await delay(1_000);
   }
 }
 
-async function processAvailableWork(): Promise<boolean> {
-  const cleanupProcessed = await processNextRejectedUploadCleanup(workerId);
-  const mediaProcessed = await processNextMediaJob(workerId);
-  return cleanupProcessed || mediaProcessed;
+async function runAvailableWork(): Promise<boolean> {
+  return processWorkerIteration(
+    () => stopping,
+    {
+      processCleanup: () => processNextRejectedUploadCleanup(workerId),
+      processMedia: () => processNextMediaJob(workerId),
+    },
+  );
 }
 
 process.once("SIGTERM", () => {

@@ -58,6 +58,22 @@ describe("deriveImage", () => {
     expect(display).toMatchObject({ width: 800, height: 400 });
   });
 
+  it("processes a generated HEIC fixture when this Sharp build supports HEIF input", async () => {
+    if (!sharp.format.heif.input.file) return;
+    const inputDirectory = await temporaryDirectory();
+    const outputDirectory = await temporaryDirectory();
+    const inputPath = join(inputDirectory, "source.heic");
+    await sharp({ create: { width: 600, height: 400, channels: 3, background: "#d38b4f" } })
+      .heif({ compression: "av1" })
+      .toFile(inputPath);
+
+    const result = await deriveImage(inputPath, outputDirectory);
+    const display = await sharp(result.displayPath).metadata();
+
+    expect(result).toMatchObject({ width: 600, height: 400 });
+    expect(display).toMatchObject({ format: "jpeg", space: "srgb", width: 600, height: 400 });
+  });
+
   it("reports the safe HEIC decoder failure when this Sharp build has no HEIF input support", async () => {
     if (sharp.format.heif.input.file) return;
     const inputDirectory = await temporaryDirectory();

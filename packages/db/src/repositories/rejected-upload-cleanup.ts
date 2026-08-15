@@ -49,10 +49,9 @@ export async function leaseNextRejectedUploadCleanup(
 ): Promise<RejectedUploadCleanupRecord | null> {
   const result = await database(client).query<CleanupRow>(
     `WITH candidate AS (
-      SELECT id FROM rejected_upload_cleanups
-      WHERE status = 'queued'
-        AND available_at <= CURRENT_TIMESTAMP
-        AND (lease_expires_at IS NULL OR lease_expires_at <= CURRENT_TIMESTAMP)
+      SELECT cleanup.id FROM rejected_upload_cleanups cleanup
+      WHERE (cleanup.status = 'queued' AND cleanup.available_at <= CURRENT_TIMESTAMP)
+         OR (cleanup.status = 'processing' AND cleanup.lease_expires_at <= CURRENT_TIMESTAMP)
       ORDER BY available_at, created_at
       FOR UPDATE SKIP LOCKED
       LIMIT 1
@@ -61,7 +60,9 @@ export async function leaseNextRejectedUploadCleanup(
     SET status = 'processing', lease_owner = $1, lease_expires_at = $2, updated_at = CURRENT_TIMESTAMP
     FROM candidate
     WHERE cleanup.id = candidate.id
-    RETURNING ${returningColumns}`,
+    RETURNING cleanup.id, cleanup.object_key, cleanup.storage_settings_id, cleanup.status, cleanup.attempts,
+      cleanup.available_at, cleanup.lease_owner, cleanup.lease_expires_at, cleanup.last_error,
+      cleanup.created_at, cleanup.updated_at`,
     [input.leaseOwner, input.leaseExpiresAt],
   );
   return result.rows[0] ? toCleanup(result.rows[0]) : null;
