@@ -104,17 +104,39 @@ describe("media job repository", () => {
   it("rejects stale worker completion and failure after another worker re-leases the job", async () => {
     const original = await inSchema((client) => createPhoto(client, "stale-worker"));
     const first = await inSchema((client) => leaseNextJob("worker-a", 30, client));
-    expect(first).toMatchObject({ id: original.jobId, leaseOwner: "worker-a" });
+    expect(first).toMatchObject({ id: original.jobId, leaseOwner: "worker-a", attempts: 1 });
     await inSchema((client) =>
       client.query("UPDATE media_jobs SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE id = $1", [original.jobId]),
     );
     const second = await inSchema((client) => leaseNextJob("worker-b", 30, client));
-    expect(second).toMatchObject({ id: original.jobId, leaseOwner: "worker-b" });
+    expect(second).toMatchObject({ id: original.jobId, leaseOwner: "worker-b", attempts: 2 });
 
-    const result = { thumbnailKey: "derived/thumb.jpg", displayKey: "derived/display.jpg", width: 1600, height: 900 };
-    expect(await inSchema((client) => completeJob(original.jobId, "worker-a", result, client))).toBe(false);
+    const staleResult = {
+      thumbnailKey: "derived/event/photo/attempt-1-a-token/thumb.jpg",
+      displayKey: "derived/event/photo/attempt-1-a-token/display.jpg",
+      width: 1600,
+      height: 900,
+    };
+    const winningResult = {
+      thumbnailKey: "derived/event/photo/attempt-2-b-token/thumb.jpg",
+      displayKey: "derived/event/photo/attempt-2-b-token/display.jpg",
+      width: 1600,
+      height: 900,
+    };
+    expect(staleResult.thumbnailKey).not.toBe(winningResult.thumbnailKey);
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-a", staleResult, client))).toBe(false);
     expect(await inSchema((client) => failJob(original.jobId, "worker-a", "图片处理失败", client))).toBe(false);
-    expect(await inSchema((client) => completeJob(original.jobId, "worker-b", result, client))).toBe(true);
+    expect(await inSchema((client) => completeJob(original.jobId, "worker-b", winningResult, client))).toBe(true);
+    const published = await inSchema((client) => client.query<{
+      thumbnail_key: string;
+      display_key: string;
+      status: string;
+    }>("SELECT thumbnail_key, display_key, status FROM photos WHERE id = $1", [original.photoId]));
+    expect(published.rows[0]).toEqual({
+      thumbnail_key: winningResult.thumbnailKey,
+      display_key: winningResult.displayKey,
+      status: "published",
+    });
   });
 
   it("fails permanently after three attempts and manual retry clears the error", async () => {

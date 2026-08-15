@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -30,12 +31,13 @@ const CLEANUP_MAX_BACKOFF_SECONDS = 300;
 type MediaStorageAdapter = Pick<OssAdapter, "get" | "put" | "delete">;
 type LeasedMediaJob = Pick<
   MediaJobRecord,
-  "id" | "eventId" | "photoId" | "originalKey" | "originalContentType"
+  "id" | "eventId" | "photoId" | "originalKey" | "originalContentType" | "attempts"
 >;
 
 export type ProcessLeasedMediaJobDependencies = {
   loadStorage: () => Promise<{ adapter: MediaStorageAdapter; storageSettingsId: string }>;
   derive: (inputPath: string, outputDir: string) => Promise<DerivedImage>;
+  attemptDiscriminator: () => string;
   complete: (jobId: string, leaseOwner: string, result: CompletedMedia) => Promise<boolean>;
   fail: (jobId: string, leaseOwner: string, safeMessage: string) => Promise<boolean>;
   enqueueCleanup: (input: {
@@ -66,7 +68,7 @@ export async function processLeasedMediaJob(
     const inputPath = join(directory, `original${extensionFromKey(job.originalKey)}`);
     await writeFile(inputPath, objectBody(await storage.adapter.get(job.originalKey)));
     const derived = await withTimeout(dependencies.derive(inputPath, directory), IMAGE_TIMEOUT_MS);
-    const prefix = `derived/${job.eventId}/${job.photoId}`;
+    const prefix = `derived/${job.eventId}/${job.photoId}/attempt-${job.attempts}-${dependencies.attemptDiscriminator()}`;
     const thumbnailKey = `${prefix}/thumb.jpg`;
     const displayKey = `${prefix}/display.jpg`;
     await storage.adapter.put(thumbnailKey, await readFile(derived.thumbnailPath));
@@ -121,6 +123,7 @@ export function cleanupBackoffMilliseconds(attempts: number): number {
 const productionDependencies: ProcessLeasedMediaJobDependencies = {
   loadStorage: loadMediaStorage,
   derive: deriveImage,
+  attemptDiscriminator: randomUUID,
   complete: completeJob,
   fail: failJob,
   enqueueCleanup: enqueueRejectedUploadCleanup,

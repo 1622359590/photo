@@ -1,6 +1,7 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
@@ -58,20 +59,27 @@ describe("deriveImage", () => {
     expect(display).toMatchObject({ width: 800, height: 400 });
   });
 
-  it("processes a generated HEIC fixture when this Sharp build supports HEIF input", async () => {
-    if (!sharp.format.heif.input.file) return;
-    const inputDirectory = await temporaryDirectory();
+  it("uses a true HEIC/HEVC fixture and processes it when this Sharp build supports HEIF input", async () => {
+    const inputPath = fileURLToPath(new URL("../fixtures/source-hevc.heic", import.meta.url));
+    const fixture = await readFile(inputPath);
+    expect(fixture.subarray(4, 12).toString("ascii")).toBe("ftypheic");
+    expect(fixture.includes(Buffer.from("hvc1"))).toBe(true);
+    expect(fixture.includes(Buffer.from("av01"))).toBe(false);
     const outputDirectory = await temporaryDirectory();
-    const inputPath = join(inputDirectory, "source.heic");
-    await sharp({ create: { width: 600, height: 400, channels: 3, background: "#d38b4f" } })
-      .heif({ compression: "av1" })
-      .toFile(inputPath);
-
-    const result = await deriveImage(inputPath, outputDirectory);
-    const display = await sharp(result.displayPath).metadata();
-
-    expect(result).toMatchObject({ width: 600, height: 400 });
-    expect(display).toMatchObject({ format: "jpeg", space: "srgb", width: 600, height: 400 });
+    const canDecodeHevc = await sharp(inputPath).rotate().toBuffer().then(
+      () => true,
+      () => false,
+    );
+    if (canDecodeHevc) {
+      const result = await deriveImage(inputPath, outputDirectory);
+      const display = await sharp(result.displayPath).metadata();
+      expect(result).toMatchObject({ width: 64, height: 48 });
+      expect(display).toMatchObject({ format: "jpeg", space: "srgb", width: 64, height: 48 });
+    } else {
+      await expect(deriveImage(inputPath, outputDirectory)).rejects.toThrow(
+        "当前服务器不支持 HEIC 解码，可保留原片并稍后重试",
+      );
+    }
   });
 
   it("reports the safe HEIC decoder failure when this Sharp build has no HEIF input support", async () => {

@@ -21,7 +21,13 @@ export async function deriveImage(inputPath: string, outputDir: string): Promise
   const thumbnailPath = join(outputDir, "thumb.jpg");
   const displayPath = join(outputDir, "display.jpg");
   const image = sharp(inputPath).rotate();
-  const dimensions = await image.clone().toBuffer({ resolveWithObject: true });
+  let dimensions: Awaited<ReturnType<typeof image.toBuffer>>;
+  try {
+    dimensions = await image.clone().toBuffer({ resolveWithObject: true });
+  } catch (error) {
+    if (isHeicPath(inputPath)) throw new Error(heicDecodeError);
+    throw error;
+  }
 
   await Promise.all([
     image
