@@ -13,6 +13,7 @@
   "dependencies": {
     "@team-photo/db": "workspace:*",
     "ali-oss": "6.23.0",
+    "proxy-agent": "5.0.0",
     "server-only": "0.0.1"
   },
   "devDependencies": {
