@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { Pool, type PoolClient } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { runMigrations } from "../../packages/db/src/migrate";
 import {
@@ -38,6 +38,10 @@ afterAll(async () => {
   if (!pool) return;
   await pool.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
   await pool.end();
+});
+
+beforeEach(async () => {
+  await withIsolatedSchema((client) => client.query("TRUNCATE events, admins CASCADE"));
 });
 
 describe("MVP core schema", () => {

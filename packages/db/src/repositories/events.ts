@@ -46,7 +46,7 @@ function database(client?: Queryable): Queryable {
 }
 
 const returningColumns = `
-  id, slug, name, description, event_date, location, desktop_cover_key,
+  id, slug, name, description, event_date::text AS event_date, location, desktop_cover_key,
   mobile_cover_key, logo_key, theme_color, accepting_uploads, public_downloads,
   created_at, updated_at
 `;
