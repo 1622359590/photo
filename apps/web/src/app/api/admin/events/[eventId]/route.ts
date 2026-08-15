@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import {
   eventInputSchema,
+  duplicateSlugError,
   isFormRequest,
   readEventPayload,
   validationError,
@@ -35,7 +36,14 @@ async function update(request: Request, context: RouteContext): Promise<Response
   if (!parsed.success) return validationError(parsed.error);
 
   const { eventId } = await context.params;
-  const event = await updateEvent(eventId, parsed.data);
+  let event;
+  try {
+    event = await updateEvent(eventId, parsed.data);
+  } catch (error) {
+    const response = duplicateSlugError(error);
+    if (response) return response;
+    throw error;
+  }
   if (!event) return NextResponse.json({ error: "活动不存在" }, { status: 404 });
   if (isFormRequest(request)) {
     return NextResponse.redirect(new URL("/admin/events", request.url), 303);

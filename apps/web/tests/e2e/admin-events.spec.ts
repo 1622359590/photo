@@ -70,3 +70,76 @@ test("administrator creates and sees events with distinct cover metadata", async
     await pool.end();
   }
 });
+
+test("event APIs return field errors for invalid dates and duplicate slugs", async ({ page }) => {
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL is required for the administrator E2E test");
+  }
+
+  const pool = new Pool({ connectionString: databaseUrl });
+  const username = `admin-${randomUUID()}`;
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+  const slugs = [`primary-${suffix}`, `secondary-${suffix}`] as const;
+  try {
+    await pool.query("INSERT INTO admins (username, password_hash) VALUES ($1, $2)", [
+      username,
+      await argon2.hash("correct horse battery staple", { type: argon2.argon2id }),
+    ]);
+
+    await page.goto("/admin/login");
+    await page.getByLabel("用户名").fill(username);
+    await page.getByLabel("密码").fill("correct horse battery staple");
+    await page.getByRole("button", { name: "登录" }).click();
+    await expect(page).toHaveURL(/\/admin\/events$/);
+
+    const api = page.context().request;
+    const event = {
+      slug: slugs[0],
+      name: "接口校验活动",
+      description: "",
+      eventDate: "2026-08-15",
+      location: "上海",
+      desktopCoverKey: "events/api/desktop.jpg",
+      mobileCoverKey: "events/api/mobile.jpg",
+      logoKey: "events/api/logo.svg",
+      themeColor: "#111827",
+      acceptingUploads: true,
+      publicDownloads: true,
+    };
+
+    const invalidDate = await api.post("/api/admin/events", {
+      data: { ...event, eventDate: "2026-02-31" },
+    });
+    expect(invalidDate.status()).toBe(400);
+    expect(await invalidDate.json()).toMatchObject({
+      fieldErrors: { eventDate: expect.any(Array) },
+    });
+
+    const first = await api.post("/api/admin/events", { data: event });
+    expect(first.status()).toBe(201);
+    const firstEvent = (await first.json()) as { event: { id: string } };
+
+    const duplicateCreate = await api.post("/api/admin/events", { data: event });
+    expect(duplicateCreate.status()).toBe(409);
+    expect(await duplicateCreate.json()).toMatchObject({
+      fieldErrors: { slug: expect.any(Array) },
+    });
+
+    const second = await api.post("/api/admin/events", {
+      data: { ...event, slug: slugs[1], name: "第二个接口校验活动" },
+    });
+    expect(second.status()).toBe(201);
+
+    const duplicateUpdate = await api.patch(`/api/admin/events/${firstEvent.event.id}`, {
+      data: { ...event, slug: slugs[1] },
+    });
+    expect(duplicateUpdate.status()).toBe(409);
+    expect(await duplicateUpdate.json()).toMatchObject({
+      fieldErrors: { slug: expect.any(Array) },
+    });
+  } finally {
+    await pool.query("DELETE FROM events WHERE slug = ANY($1::text[])", [slugs]);
+    await pool.query("DELETE FROM admins WHERE username = $1", [username]);
+    await pool.end();
+  }
+});

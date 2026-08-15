@@ -8,7 +8,7 @@ export const eventInputSchema = z.object({
   slug: z.string().trim().regex(/^[a-z0-9-]{3,64}$/),
   name: z.string().trim().min(1).max(200),
   description: z.string().trim().max(4_000).default(""),
-  eventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  eventDate: z.iso.date(),
   location: z.string().trim().max(200).default(""),
   desktopCoverKey: z.string().trim().max(1_024).default(""),
   mobileCoverKey: z.string().trim().max(1_024).default(""),
@@ -29,7 +29,14 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = eventInputSchema.safeParse(payload);
   if (!parsed.success) return validationError(parsed.error);
 
-  const event = await createEvent(parsed.data);
+  let event;
+  try {
+    event = await createEvent(parsed.data);
+  } catch (error) {
+    const response = duplicateSlugError(error);
+    if (response) return response;
+    throw error;
+  }
   if (isFormRequest(request)) {
     return NextResponse.redirect(new URL("/admin/events", request.url), 303);
   }
@@ -52,6 +59,21 @@ export function isFormRequest(request: Request): boolean {
 
 export function validationError(error: z.ZodError): NextResponse {
   return NextResponse.json({ fieldErrors: error.flatten().fieldErrors }, { status: 400 });
+}
+
+export function duplicateSlugError(error: unknown): NextResponse | null {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505"
+  ) {
+    return NextResponse.json(
+      { fieldErrors: { slug: ["活动 Slug 已存在"] } },
+      { status: 409 },
+    );
+  }
+  return null;
 }
 
 export type { EventInput };
