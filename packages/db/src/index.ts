@@ -1,3 +1,21 @@
 import "server-only";
 
-export {};
+export { getPool, withTransaction } from "./client";
+export {
+  createAdmin,
+  createAdminSession,
+  deleteAdminSession,
+  findAdminBySessionHash,
+  findAdminByUsername,
+  type AdminRecord,
+  type AdminSessionPrincipal,
+} from "./repositories/admins";
+export {
+  createEvent,
+  getEventById,
+  getEventBySlug,
+  listEvents,
+  updateEvent,
+  type EventInput,
+  type EventRecord,
+} from "./repositories/events";

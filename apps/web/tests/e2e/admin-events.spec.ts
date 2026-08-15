@@ -1,0 +1,72 @@
+import { randomUUID } from "node:crypto";
+
+import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
+import argon2 from "argon2";
+
+const databaseUrl = process.env.DATABASE_URL;
+
+test("unauthenticated administrators are redirected to login", async ({ page }) => {
+  await page.goto("/admin/events");
+  await expect(page).toHaveURL(/\/admin\/login$/);
+});
+
+test("administrator creates and sees events with distinct cover metadata", async ({ page }) => {
+  if (!databaseUrl) {
+    throw new Error("DATABASE_URL is required for the administrator E2E test");
+  }
+
+  const pool = new Pool({ connectionString: databaseUrl });
+  const username = `admin-${randomUUID()}`;
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+  const slugs = [`summer-${suffix}`, `winter-${suffix}`] as const;
+  try {
+    await pool.query("INSERT INTO admins (username, password_hash) VALUES ($1, $2)", [
+      username,
+      await argon2.hash("correct horse battery staple", { type: argon2.argon2id }),
+    ]);
+
+    await page.goto("/admin/login");
+    await page.getByLabel("用户名").fill(username);
+    await page.getByLabel("密码").fill("correct horse battery staple");
+    await page.getByRole("button", { name: "登录" }).click();
+    await expect(page).toHaveURL(/\/admin\/events$/);
+
+    for (const event of [
+      {
+        name: "夏季发布会",
+        slug: slugs[0],
+        cover: "events/summer/cover.jpg",
+        mobileCover: "events/summer/cover-mobile.jpg",
+        logo: "events/summer/logo.svg",
+      },
+      {
+        name: "冬季年会",
+        slug: slugs[1],
+        cover: "events/winter/cover.jpg",
+        mobileCover: "events/winter/cover-mobile.jpg",
+        logo: "events/winter/logo.svg",
+      },
+    ]) {
+      await page.getByRole("link", { name: "创建活动" }).click();
+      await page.getByLabel("活动名称").fill(event.name);
+      await page.getByLabel("活动 Slug").fill(event.slug);
+      await page.getByLabel("活动日期").fill("2026-08-15");
+      await page.getByLabel("地点").fill("上海");
+      await page.getByLabel("桌面封面 Key").fill(event.cover);
+      await page.getByLabel("移动端封面 Key").fill(event.mobileCover);
+      await page.getByLabel("Logo Key").fill(event.logo);
+      await page.getByRole("button", { name: "保存活动" }).click();
+      await expect(page).toHaveURL(/\/admin\/events$/);
+    }
+
+    await expect(page.getByText("夏季发布会")).toBeVisible();
+    await expect(page.getByText("冬季年会")).toBeVisible();
+    await expect(page.getByText("events/summer/cover.jpg")).toBeVisible();
+    await expect(page.getByText("events/winter/cover.jpg")).toBeVisible();
+  } finally {
+    await pool.query("DELETE FROM events WHERE slug = ANY($1::text[])", [slugs]);
+    await pool.query("DELETE FROM admins WHERE username = $1", [username]);
+    await pool.end();
+  }
+});

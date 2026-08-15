@@ -1,0 +1,44 @@
+import { getEventById, updateEvent } from "@team-photo/db";
+import { NextResponse } from "next/server";
+
+import {
+  eventInputSchema,
+  isFormRequest,
+  readEventPayload,
+  validationError,
+} from "@/app/api/admin/events/route";
+import { requireAdmin } from "@/server/auth/require-admin";
+
+type RouteContext = { params: Promise<{ eventId: string }> };
+
+export async function GET(_request: Request, context: RouteContext): Promise<Response> {
+  await requireAdmin();
+  const { eventId } = await context.params;
+  const event = await getEventById(eventId);
+  return event
+    ? NextResponse.json({ event })
+    : NextResponse.json({ error: "活动不存在" }, { status: 404 });
+}
+
+export async function PATCH(request: Request, context: RouteContext): Promise<Response> {
+  return update(request, context);
+}
+
+export async function POST(request: Request, context: RouteContext): Promise<Response> {
+  return update(request, context);
+}
+
+async function update(request: Request, context: RouteContext): Promise<Response> {
+  await requireAdmin();
+  const payload = await readEventPayload(request);
+  const parsed = eventInputSchema.safeParse(payload);
+  if (!parsed.success) return validationError(parsed.error);
+
+  const { eventId } = await context.params;
+  const event = await updateEvent(eventId, parsed.data);
+  if (!event) return NextResponse.json({ error: "活动不存在" }, { status: 404 });
+  if (isFormRequest(request)) {
+    return NextResponse.redirect(new URL("/admin/events", request.url), 303);
+  }
+  return NextResponse.json({ event });
+}
