@@ -8,7 +8,7 @@ const scriptPolicy =
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
-  "connect-src 'self' ws: wss:",
+  "connect-src 'self' https: ws: wss:",
   "font-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",

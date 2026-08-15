@@ -2,6 +2,7 @@ import { getEventById } from "@team-photo/db";
 import { notFound } from "next/navigation";
 
 import { EventForm } from "@/app/admin/events/new/page";
+import { UploadLinkCards } from "@/components/upload/upload-queue";
 import { requireAdmin } from "@/server/auth/require-admin";
 
 export default async function EditEventPage({
@@ -22,6 +23,7 @@ export default async function EditEventPage({
         submitLabel="保存活动"
         defaults={event}
       />
+      <UploadLinkCards eventId={event.id} />
     </main>
   );
 }

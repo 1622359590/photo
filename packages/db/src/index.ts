@@ -26,3 +26,9 @@ export {
   type StorageSecretEnvelope,
   type StorageSettingsRecord,
 } from "./repositories/storage-settings";
+export { findUploadTokenHash, saveUploadTokenHash } from "./repositories/upload-tokens";
+export {
+  createPhotoAfterUpload,
+  type CreatePhotoAfterUploadInput,
+  type PhotoRecord,
+} from "./repositories/photos";
