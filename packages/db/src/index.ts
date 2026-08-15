@@ -19,3 +19,10 @@ export {
   type EventInput,
   type EventRecord,
 } from "./repositories/events";
+export {
+  getStorageSettings,
+  saveStorageSettings,
+  type SaveStorageSettingsInput,
+  type StorageSecretEnvelope,
+  type StorageSettingsRecord,
+} from "./repositories/storage-settings";

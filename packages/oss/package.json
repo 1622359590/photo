@@ -11,6 +11,11 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@team-photo/db": "workspace:*",
+    "ali-oss": "6.23.0",
     "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/ali-oss": "6.23.3"
   }
 }

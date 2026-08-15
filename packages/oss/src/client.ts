@@ -1,0 +1,68 @@
+import { randomUUID } from "node:crypto";
+
+import OSS from "ali-oss";
+
+export type StorageConnectionSettings = {
+  region: string;
+  endpoint: string;
+  bucket: string;
+  accessKeyId: string;
+  accessKeySecret: string;
+};
+
+export type SignedPutRequest = {
+  objectKey: string;
+  headers: Record<string, string>;
+  expiresAt: Date;
+};
+
+export type OssAdapter = {
+  put(objectKey: string, body: string): Promise<unknown>;
+  head(objectKey: string): Promise<unknown>;
+  get(objectKey: string): Promise<unknown>;
+  delete(objectKey: string): Promise<unknown>;
+  signPut(request: SignedPutRequest): Promise<{ url: string }>;
+};
+
+export function createOssAdapter(settings: StorageConnectionSettings): OssAdapter {
+  const client = new OSS({
+    region: settings.region,
+    endpoint: settings.endpoint,
+    bucket: settings.bucket,
+    accessKeyId: settings.accessKeyId,
+    accessKeySecret: settings.accessKeySecret,
+    secure: true,
+  });
+
+  return {
+    put: (objectKey, body) => client.put(objectKey, body),
+    head: (objectKey) => client.head(objectKey),
+    get: (objectKey) => client.get(objectKey),
+    delete: (objectKey) => client.delete(objectKey),
+    async signPut({ objectKey, headers, expiresAt }) {
+      const seconds = Math.max(1, Math.ceil((expiresAt.getTime() - Date.now()) / 1_000));
+      return {
+        url: client.signatureUrl(objectKey, {
+          method: "PUT",
+          expires: seconds,
+          "Content-Type": headers["Content-Type"],
+        }),
+      };
+    },
+  };
+}
+
+export async function testStorageConnection(
+  settings: StorageConnectionSettings,
+  createAdapter: (settings: StorageConnectionSettings) => OssAdapter = createOssAdapter,
+): Promise<void> {
+  const adapter = createAdapter(settings);
+  const objectKey = `connection-tests/${randomUUID()}.txt`;
+  try {
+    await adapter.put(objectKey, "team-photo storage connection test");
+    await adapter.head(objectKey);
+    await adapter.get(objectKey);
+  } finally {
+    await adapter.delete(objectKey);
+  }
+}
