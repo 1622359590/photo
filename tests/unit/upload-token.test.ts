@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   createUploadUrls,
   rotateUploadToken,
+  uploadSessionCookieName,
+  uploadSessionKeyFromBase64,
   verifyUploadToken,
 } from "../../apps/web/src/server/uploads/token";
 
@@ -49,5 +51,23 @@ describe("event upload tokens", () => {
       publicUrl: "https://album.example/a/summer",
       uploadUrl: "https://album.example/u/summer#token=raw-token",
     });
+  });
+
+  it("uses a different HttpOnly upload-session cookie name for each event slug", () => {
+    expect(uploadSessionCookieName("summer-party")).toBe(
+      "team_photo_upload_session_summer-party",
+    );
+    expect(uploadSessionCookieName("winter-party")).toBe(
+      "team_photo_upload_session_winter-party",
+    );
+  });
+
+  it("rejects non-canonical Base64 session keys even when Node can decode 32 bytes", () => {
+    const canonical = Buffer.alloc(32, 9).toString("base64");
+    expect(uploadSessionKeyFromBase64(canonical)).toEqual(Buffer.alloc(32, 9));
+    expect(() => uploadSessionKeyFromBase64(`${canonical}\n`)).toThrow("canonical Base64");
+    expect(() => uploadSessionKeyFromBase64(canonical.replace(/=+$/, ""))).toThrow(
+      "canonical Base64",
+    );
   });
 });

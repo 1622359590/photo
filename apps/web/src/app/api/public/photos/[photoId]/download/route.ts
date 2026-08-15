@@ -2,10 +2,14 @@ import { findDownloadablePublicPhoto, getStorageSettings } from "@team-photo/db"
 import { createOssAdapter, decryptSecret, masterKeyFromBase64 } from "@team-photo/oss";
 import { NextResponse } from "next/server";
 
+import { attachmentDisposition } from "@/server/content-disposition";
+import { isStrictUuid } from "@/server/uuid";
+
 type RouteContext = { params: Promise<{ photoId: string }> };
 
 export async function GET(_request: Request, context: RouteContext): Promise<Response> {
   const { photoId } = await context.params;
+  if (!isStrictUuid(photoId)) return notFound();
   if (!(await findDownloadablePublicPhoto(photoId))) return notFound();
   const settings = await getStorageSettings();
   if (!settings) return notFound();
@@ -22,7 +26,7 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
   });
   const currentPhoto = await findDownloadablePublicPhoto(photoId);
   if (!currentPhoto) return notFound();
-  const disposition = contentDisposition(currentPhoto.originalName);
+  const disposition = attachmentDisposition(currentPhoto.originalName);
   const signed = await adapter.signGet({
     objectKey: currentPhoto.objectKey,
     expiresAt: new Date(Date.now() + 120_000),
@@ -32,10 +36,6 @@ export async function GET(_request: Request, context: RouteContext): Promise<Res
     status: 307,
     headers: { "Content-Disposition": disposition },
   });
-}
-
-function contentDisposition(fileName: string): string {
-  return `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`;
 }
 
 function requiredMasterKey(): string {

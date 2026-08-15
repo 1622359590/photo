@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   decryptSecret,
   encryptSecret,
+  masterKeyFromBase64,
   publicStorageSettings,
 } from "../../src/settings-crypto";
 
@@ -49,5 +50,14 @@ describe("encrypted OSS secrets", () => {
 
     expect(JSON.stringify(publicSettings)).not.toContain(secret);
     expect(publicSettings.secretConfigured).toBe(true);
+  });
+
+  it("accepts only canonical Base64 for the master key", () => {
+    const canonical = Buffer.alloc(32, 3).toString("base64");
+    expect(masterKeyFromBase64(canonical)).toEqual(Buffer.alloc(32, 3));
+    expect(() => masterKeyFromBase64(`${canonical} `)).toThrow("canonical Base64");
+    expect(() => masterKeyFromBase64(canonical.replace(/=+$/, ""))).toThrow(
+      "canonical Base64",
+    );
   });
 });

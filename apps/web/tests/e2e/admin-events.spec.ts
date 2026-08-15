@@ -143,3 +143,56 @@ test("event APIs return field errors for invalid dates and duplicate slugs", asy
     await pool.end();
   }
 });
+
+test("administrator confirms QR rotation after reload and confirms event deletion", async ({ page }) => {
+  if (!databaseUrl) throw new Error("DATABASE_URL is required for the administrator E2E test");
+  const pool = new Pool({ connectionString: databaseUrl });
+  const username = `admin-${randomUUID()}`;
+  const slug = `lifecycle-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  try {
+    await pool.query("INSERT INTO admins (username, password_hash) VALUES ($1, $2)", [
+      username,
+      await argon2.hash("correct horse battery staple", { type: argon2.argon2id }),
+    ]);
+    const event = await pool.query<{ id: string }>(
+      `INSERT INTO events (slug, name, event_date)
+       VALUES ($1, '生命周期活动', '2026-08-15') RETURNING id`,
+      [slug],
+    );
+    const eventId = event.rows[0]!.id;
+
+    await page.goto("/admin/login");
+    await page.getByLabel("用户名").fill(username);
+    await page.getByLabel("密码").fill("correct horse battery staple");
+    await page.getByRole("button", { name: "登录" }).click();
+    await page.goto(`/admin/events/${eventId}`);
+
+    await page.getByRole("button", { name: "生成二维码" }).click();
+    await expect(page.getByRole("heading", { name: "工作人员上传二维码" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("原始上传链接只在生成或旋转时显示一次")).toBeVisible();
+    const rotateButton = page.getByRole("button", { name: "旋转上传二维码" });
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain("旧二维码失效");
+      await dialog.dismiss();
+    });
+    await rotateButton.click();
+    await expect(page.getByRole("heading", { name: "工作人员上传二维码" })).toHaveCount(0);
+    page.once("dialog", (dialog) => dialog.accept());
+    await rotateButton.click();
+    await expect(page.getByRole("heading", { name: "工作人员上传二维码" })).toBeVisible();
+
+    const deleteButton = page.getByRole("button", { name: "删除活动" });
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await deleteButton.click();
+    expect((await pool.query("SELECT count(*)::text AS count FROM events WHERE id = $1", [eventId])).rows[0].count).toBe("1");
+    page.once("dialog", (dialog) => dialog.accept());
+    await deleteButton.click();
+    await expect(page).toHaveURL(/\/admin\/events$/);
+    expect((await pool.query("SELECT count(*)::text AS count FROM events WHERE id = $1", [eventId])).rows[0].count).toBe("0");
+  } finally {
+    await pool.query("DELETE FROM events WHERE slug = $1", [slug]);
+    await pool.query("DELETE FROM admins WHERE username = $1", [username]);
+    await pool.end();
+  }
+});

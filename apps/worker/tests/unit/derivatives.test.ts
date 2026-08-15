@@ -21,6 +21,24 @@ afterEach(async () => {
 });
 
 describe("deriveImage", () => {
+  it("processes a high-resolution input under explicit Sharp resource bounds without a full-resolution output buffer", async () => {
+    const inputDirectory = await temporaryDirectory();
+    const outputDirectory = await temporaryDirectory();
+    const inputPath = join(inputDirectory, "large-source.jpg");
+    await sharp({
+      create: { width: 10_500, height: 10_000, channels: 3, background: "#334455" },
+    }).jpeg({ quality: 70 }).toFile(inputPath);
+
+    const result = await deriveImage(inputPath, outputDirectory);
+    const display = await sharp(result.displayPath).metadata();
+
+    expect(result).toMatchObject({ width: 10_500, height: 10_000 });
+    expect(display.width).toBeLessThanOrEqual(2_560);
+    expect(display.height).toBeLessThanOrEqual(2_560);
+    expect(sharp.concurrency()).toBe(1);
+    expect(sharp.cache().memory.max).toBe(64);
+  }, 30_000);
+
   it.each([
     { name: "landscape", width: 1200, height: 800 },
     { name: "portrait", width: 500, height: 1000 },

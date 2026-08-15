@@ -1,3 +1,5 @@
+import { isStrictUuid } from "./uuid";
+
 type PhotoAsset = { objectKey: string; originalName: string };
 type ImageVariant = "thumbnail" | "display";
 type RouteContext = { params: Promise<{ photoId: string }> };
@@ -12,6 +14,7 @@ type PublicImageDependencies = {
 export function createPublicImageHandler(dependencies: PublicImageDependencies) {
   return async (request: Request, context: RouteContext): Promise<Response> => {
     const { photoId } = await context.params;
+    if (!isStrictUuid(photoId)) return notFound();
     const variant = new URL(request.url).searchParams.get("variant") === "thumbnail"
       ? "thumbnail"
       : "display";

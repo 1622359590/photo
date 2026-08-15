@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { requireAdmin } from "@/server/auth/require-admin";
+import { isStrictUuid } from "@/server/uuid";
 
 type RouteContext = { params: Promise<{ photoId: string }> };
 const visibilitySchema = z.object({ visible: z.boolean() });
@@ -10,6 +11,7 @@ const visibilitySchema = z.object({ visible: z.boolean() });
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   await requireAdmin();
   const { photoId } = await context.params;
+  if (!isStrictUuid(photoId)) return NextResponse.json({ error: "照片当前无法更新显示状态" }, { status: 404 });
   const input = await readVisibility(request);
   if (!input) return NextResponse.json({ error: "显示设置无效" }, { status: 400 });
   const photo = await findPhotoOriginal(photoId);

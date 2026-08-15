@@ -1,4 +1,4 @@
-import { getEventById, updateEvent } from "@team-photo/db";
+import { deleteEvent, getEventById, updateEvent } from "@team-photo/db";
 import { NextResponse } from "next/server";
 
 import {
@@ -27,6 +27,14 @@ export async function PATCH(request: Request, context: RouteContext): Promise<Re
 
 export async function POST(request: Request, context: RouteContext): Promise<Response> {
   return update(request, context);
+}
+
+export async function DELETE(_request: Request, context: RouteContext): Promise<Response> {
+  await requireAdmin();
+  const { eventId } = await context.params;
+  return (await deleteEvent(eventId))
+    ? new Response(null, { status: 204 })
+    : NextResponse.json({ error: "活动不存在" }, { status: 404 });
 }
 
 async function update(request: Request, context: RouteContext): Promise<Response> {

@@ -25,9 +25,16 @@ export type PublicStorageSettings = Omit<
 };
 
 export function masterKeyFromBase64(encoded: string): Buffer {
+  assertCanonicalBase64(encoded);
   const masterKey = Buffer.from(encoded, "base64");
   assertMasterKey(masterKey);
   return masterKey;
+}
+
+function assertCanonicalBase64(encoded: string): void {
+  if (encoded.length === 0 || Buffer.from(encoded, "base64").toString("base64") !== encoded) {
+    throw new Error("OSS master key must use canonical Base64");
+  }
 }
 
 export function encryptSecret(

@@ -4,12 +4,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@team-photo/db", () => ({
+vi.mock("@team-photo/db/node", () => ({
   completeJob: async () => false,
   enqueueRejectedUploadCleanup: async () => undefined,
   failJob: async () => false,
 }));
-vi.mock("@team-photo/oss", () => ({}));
+vi.mock("@team-photo/oss/node", () => ({}));
 
 import { processLeasedMediaJob } from "../../src/processor";
 
@@ -39,6 +39,36 @@ const job = {
 };
 
 describe("processLeasedMediaJob", () => {
+  it("streams an extensionless HEIC original to disk with a MIME-derived extension", async () => {
+    let downloadedPath = "";
+    let derivedPath = "";
+    await processLeasedMediaJob(
+      { ...job, originalKey: "originals/event-id/upload-id/source", originalContentType: "image/heic" },
+      "worker-a",
+      {
+        loadStorage: async () => ({ storageSettingsId: "settings-id", adapter: {
+          getToFile: async (_key: string, destinationPath: string) => {
+            downloadedPath = destinationPath;
+            await writeFile(destinationPath, "heic-original");
+          },
+          put: async () => undefined,
+          delete: async () => undefined,
+        } }),
+        derive: async (inputPath: string) => {
+          derivedPath = inputPath;
+          return { ...(await derivativeFiles()), width: 64, height: 48 };
+        },
+        attemptDiscriminator: () => "heic-token",
+        complete: async () => true,
+        fail: async () => true,
+        enqueueCleanup: async () => undefined,
+      },
+    );
+
+    expect(downloadedPath).toMatch(/original\.heic$/);
+    expect(derivedPath).toBe(downloadedPath);
+  });
+
   it("keeps the re-leased winner's objects when stale compensation and durable cleanup run later", async () => {
     const objects = new Set<string>();
     const cleanupQueue: string[] = [];
@@ -50,7 +80,7 @@ describe("processLeasedMediaJob", () => {
     const bPublished = new Promise<void>((resolve) => { releaseBPublished = resolve; });
     const attemptTokens = ["a-token", "b-token"];
     const adapter = {
-      get: async () => Buffer.from("original"),
+      getToFile: async (_key: string, destinationPath: string) => writeFile(destinationPath, "original"),
       put: async (key: string) => { objects.add(key); },
       delete: async (key: string) => {
         if (failFirstCompensationDelete) {
@@ -100,7 +130,7 @@ describe("processLeasedMediaJob", () => {
     const deleted: string[] = [];
     await processLeasedMediaJob(job, "worker-a", {
       loadStorage: async () => ({ storageSettingsId: "settings-id", adapter: {
-        get: async () => Buffer.from("original"),
+        getToFile: async (_key: string, destinationPath: string) => writeFile(destinationPath, "original"),
         put: async (key: string) => {
           uploaded.push(key);
           if (key.endsWith("display.jpg")) throw new Error("display upload failed");
@@ -126,7 +156,7 @@ describe("processLeasedMediaJob", () => {
     const queued: { objectKey: string; storageSettingsId: string; safeError: string }[] = [];
     await processLeasedMediaJob(job, "worker-a", {
       loadStorage: async () => ({ storageSettingsId: "settings-id", adapter: {
-        get: async () => Buffer.from("original"),
+        getToFile: async (_key: string, destinationPath: string) => writeFile(destinationPath, "original"),
         put: async () => undefined,
         delete: async (key: string) => {
           deleted.push(key);

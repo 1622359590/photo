@@ -39,6 +39,13 @@ export async function createAdmin(
   return toAdmin(row);
 }
 
+export async function countAdmins(client?: Queryable): Promise<number> {
+  const result = await database(client).query<{ count: string }>(
+    "SELECT count(*)::text AS count FROM admins",
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
 export async function findAdminByUsername(
   username: string,
   client?: Queryable,

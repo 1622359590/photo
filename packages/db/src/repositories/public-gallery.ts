@@ -14,6 +14,7 @@ export type PublicGalleryPhoto = {
 export type PublishedPhotoPage = {
   photos: PublicGalleryPhoto[];
   nextCursor: string | null;
+  highWaterCursor: string | null;
 };
 
 export type PublicPhotoAsset = {
@@ -32,6 +33,11 @@ type AssetRow = {
   object_key: string;
   original_name: string;
 };
+
+const emptyHighWaterCursor = encodeCursor(
+  new Date(0),
+  "00000000-0000-1000-8000-000000000000",
+);
 
 export async function listPublishedPhotos(
   eventId: string,
@@ -69,6 +75,59 @@ export async function listPublishedPhotos(
       publishedAt: row.published_at,
     })),
     nextCursor: hasMore && last ? encodeCursor(last.published_at, last.id) : null,
+    highWaterCursor: rows[0]
+      ? encodeCursor(rows[0].published_at, rows[0].id)
+      : emptyHighWaterCursor,
+  };
+}
+
+export async function listPublishedPhotosAfter(
+  eventId: string,
+  highWaterCursor: string,
+  cursor: string | null,
+  limit: number,
+  client?: Queryable,
+): Promise<PublishedPhotoPage> {
+  const requestedLimit = Math.min(60, Math.max(1, Math.trunc(limit) || 60));
+  const after = decodeCursor(highWaterCursor);
+  const before = cursor ? decodeCursor(cursor) : null;
+  const values: unknown[] = [
+    eventId,
+    requestedLimit + 1,
+    after.publishedAt,
+    after.id,
+  ];
+  const beforeClause = before
+    ? "AND (published_at, id) < ($5::timestamptz, $6::uuid)"
+    : "";
+  if (before) values.push(before.publishedAt, before.id);
+  const result = await database(client).query<PublicPhotoRow>(
+    `SELECT id, width, height, published_at
+     FROM photos
+     WHERE event_id = $1 AND status = 'published'
+       AND width > 0 AND height > 0
+       AND thumbnail_key IS NOT NULL AND display_key IS NOT NULL
+       AND published_at IS NOT NULL
+       AND (published_at, id) > ($3::timestamptz, $4::uuid)
+       ${beforeClause}
+     ORDER BY published_at DESC, id DESC
+     LIMIT $2`,
+    values,
+  );
+  const hasMore = result.rows.length > requestedLimit;
+  const rows = hasMore ? result.rows.slice(0, requestedLimit) : result.rows;
+  const last = rows.at(-1);
+  return {
+    photos: rows.map((row) => ({
+      id: row.id,
+      width: row.width,
+      height: row.height,
+      publishedAt: row.published_at,
+    })),
+    nextCursor: hasMore && last ? encodeCursor(last.published_at, last.id) : null,
+    highWaterCursor: rows[0]
+      ? encodeCursor(rows[0].published_at, rows[0].id)
+      : highWaterCursor,
   };
 }
 
@@ -141,7 +200,7 @@ function decodeCursor(cursor: string): { publishedAt: string; id: string } {
       typeof parsed.publishedAt !== "string" ||
       Number.isNaN(Date.parse(parsed.publishedAt)) ||
       typeof parsed.id !== "string" ||
-      !/^[0-9a-f-]{36}$/i.test(parsed.id)
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(parsed.id)
     ) {
       throw new Error("Invalid cursor");
     }

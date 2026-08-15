@@ -2,6 +2,7 @@ import {
   countPublishedPhotos,
   getEventBySlug,
   listPublishedPhotos,
+  listPublishedPhotosAfter,
 } from "@team-photo/db";
 import { NextResponse } from "next/server";
 
@@ -13,19 +14,23 @@ export async function GET(request: Request, context: RouteContext): Promise<Resp
   if (!event) return notFound();
   const url = new URL(request.url);
   const cursor = url.searchParams.get("cursor");
+  const after = url.searchParams.get("after");
   const limitValue = Number(url.searchParams.get("limit") ?? 60);
   if (!Number.isFinite(limitValue)) {
     return NextResponse.json({ error: "分页参数无效" }, { status: 400 });
   }
   try {
     const [page, photoCount] = await Promise.all([
-      listPublishedPhotos(event.id, cursor, limitValue),
+      after
+        ? listPublishedPhotosAfter(event.id, after, cursor, limitValue)
+        : listPublishedPhotos(event.id, cursor, limitValue),
       countPublishedPhotos(event.id),
     ]);
     return NextResponse.json(
       {
         photos: page.photos.map((photo) => publicPhoto(photo.id, photo.width, photo.height, event.publicDownloads)),
         nextCursor: page.nextCursor,
+        highWaterCursor: page.highWaterCursor,
         photoCount,
       },
       { headers: { "Cache-Control": "no-store" } },

@@ -32,7 +32,11 @@ export async function POST(request: Request): Promise<Response> {
     key: uploadSessionKeyFromBase64(requiredSessionKey()),
   });
   const response = NextResponse.json({ event: { slug: event.slug, acceptingUploads: event.acceptingUploads } });
-  (await cookies()).set(uploadSessionCookieName, session.value, uploadSessionCookieOptions(session.expiresAt));
+  (await cookies()).set(
+    uploadSessionCookieName(event.slug),
+    session.value,
+    uploadSessionCookieOptions(session.expiresAt),
+  );
   return response;
 }
 

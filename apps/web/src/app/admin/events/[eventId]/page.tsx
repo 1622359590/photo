@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 
 import { EventForm } from "@/app/admin/events/new/page";
 import { UploadLinkCards } from "@/components/upload/upload-queue";
+import { DeleteEventButton } from "@/components/admin/delete-event-button";
 import { requireAdmin } from "@/server/auth/require-admin";
 
 export default async function EditEventPage({
@@ -26,6 +27,7 @@ export default async function EditEventPage({
       />
       <UploadLinkCards eventId={event.id} />
       <p><Link href={`/admin/events/${event.id}/photos`}>管理照片</Link></p>
+      <DeleteEventButton eventId={event.id} eventName={event.name} />
     </main>
   );
 }

@@ -30,6 +30,7 @@ describe("OSS secret security barrier", () => {
     const response = await post();
     const page = renderToStaticMarkup(
       createElement(StorageSettingsForm, {
+        connectionState: "failed",
         settings: {
           id: "settings-1",
           region: "oss-cn-hangzhou",
@@ -47,6 +48,14 @@ describe("OSS secret security barrier", () => {
     expect(captured).not.toContain(secret);
     expect(captured).not.toContain(masterKey);
     expect(captured).toContain("••••••••");
+    expect(page).toContain("存储连接测试失败");
     expect(response.status).toBe(502);
+  });
+
+  it("renders a successful connection result without exposing credentials", () => {
+    const page = renderToStaticMarkup(createElement(StorageSettingsForm, {
+      connectionState: "ok",
+    }));
+    expect(page).toContain("存储连接测试成功");
   });
 });

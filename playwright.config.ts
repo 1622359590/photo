@@ -2,6 +2,9 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "apps/web/tests/e2e",
+  // The MVP has one storage_settings row. Tests that temporarily point it at a
+  // local OSS adapter must not overlap with gallery signing fixtures.
+  workers: 1,
   retries: process.env.CI ? 2 : 0,
   reporter: "list",
   use: {

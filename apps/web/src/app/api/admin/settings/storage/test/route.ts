@@ -20,6 +20,7 @@ const postConnectionTest = createStorageConnectionTestHandler({
       region: settings.region,
       endpoint: settings.endpoint,
       bucket: settings.bucket,
+      publicDomain: settings.publicDomain,
       accessKeyId: settings.accessKeyId,
       accessKeySecret: decryptSecret(settings.secretEnvelope, masterKey(), settings.id),
     };

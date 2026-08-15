@@ -232,7 +232,7 @@ select {
   display: block;
   object-fit: contain;
   pointer-events: none;
-  will-change: left, top, width, height, opacity;
+  will-change: transform, opacity;
 }
 
 .viewer-neighbor {

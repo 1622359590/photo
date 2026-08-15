@@ -16,15 +16,31 @@ type QueueItem = {
 
 export function UploadLinkCards({ eventId }: { eventId: string }) {
   const [links, setLinks] = useState<{
+    configured: boolean;
     publicUrl: string;
-    uploadUrl: string;
     publicQrCode: string;
-    uploadQrCode: string;
+    uploadUrl?: string;
+    uploadQrCode?: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(`/api/admin/events/${eventId}/upload-link`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("load failed");
+        setLinks((await response.json()) as NonNullable<typeof links>);
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof DOMException && error.name === "AbortError")) {
+          setError("无法读取二维码状态");
+        }
+      });
+    return () => controller.abort();
+  }, [eventId]);
+
   async function rotate() {
-    if (links && !window.confirm("旋转上传二维码会立即让旧二维码失效，是否继续？")) return;
+    if (links?.configured && !window.confirm("旋转上传二维码会立即让旧二维码失效，是否继续？")) return;
     setError(null);
     const response = await fetch(`/api/admin/events/${eventId}/upload-link`, { method: "POST" });
     if (!response.ok) {
@@ -38,13 +54,17 @@ export function UploadLinkCards({ eventId }: { eventId: string }) {
     <section aria-label="活动二维码">
       <h2>活动二维码</h2>
       <button type="button" onClick={() => void rotate()}>
-        {links ? "旋转上传二维码" : "生成二维码"}
+        {links?.configured ? "旋转上传二维码" : "生成二维码"}
       </button>
       {error ? <p role="alert">{error}</p> : null}
       {links ? (
         <div>
           <QrCard label="公开相册二维码" url={links.publicUrl} image={links.publicQrCode} filename="public-album-qr.png" />
-          <QrCard label="工作人员上传二维码" url={links.uploadUrl} image={links.uploadQrCode} filename="staff-upload-qr.png" />
+          {links.uploadUrl && links.uploadQrCode ? (
+            <QrCard label="工作人员上传二维码" url={links.uploadUrl} image={links.uploadQrCode} filename="staff-upload-qr.png" />
+          ) : links.configured ? (
+            <p>上传二维码已配置。为安全起见，原始上传链接只在生成或旋转时显示一次。</p>
+          ) : null}
         </div>
       ) : null}
     </section>
@@ -110,6 +130,7 @@ export function UploadQueue({ eventSlug, acceptingUploads }: { eventSlug: string
         controllers.current.set(item.id, controller);
         setItems((current) => current.map((candidate) => (candidate.id === item.id ? { ...candidate, status: "uploading" } : candidate)));
         void uploadOne(
+          eventSlug,
           item.file,
           (progress) =>
             setItems((current) => current.map((candidate) => (candidate.id === item.id ? { ...candidate, progress } : candidate))),

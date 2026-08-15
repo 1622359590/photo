@@ -4,11 +4,14 @@ const scriptPolicy =
   process.env.NODE_ENV === "development"
     ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
     : "script-src 'self' 'unsafe-inline'";
+const connectPolicy = process.env.NODE_ENV === "development"
+  ? "connect-src 'self' https: ws: wss: http://*.localhost:*"
+  : "connect-src 'self' https: wss:";
 
 const contentSecurityPolicy = [
   "default-src 'self'",
   "base-uri 'self'",
-  "connect-src 'self' https: ws: wss:",
+  connectPolicy,
   "font-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   getStorageSettings,
+  lockStorageSettingsForSave,
   saveStorageSettings,
   withTransaction,
 } from "@team-photo/db";
@@ -11,19 +12,15 @@ import {
   publicStorageSettings,
 } from "@team-photo/oss";
 import { NextResponse } from "next/server";
-import { z } from "zod";
 
 import { requireAdmin } from "@/server/auth/require-admin";
+import {
+  StorageLocationFrozenError,
+  storageSettingsInputSchema,
+  validateStorageSettingsMutation,
+} from "@/server/storage-settings-policy";
 
-export const storageSettingsInputSchema = z.object({
-  region: z.string().trim().min(1).max(200),
-  endpoint: z.string().trim().min(1).max(500),
-  bucket: z.string().trim().min(1).max(200),
-  publicDomain: z.string().trim().max(500).default(""),
-  accessKeyId: z.string().trim().min(1).max(500),
-  secret: z.string().max(1_024).default(""),
-  maxFileBytes: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-});
+export { storageSettingsInputSchema } from "@/server/storage-settings-policy";
 
 export async function GET(): Promise<Response> {
   await requireAdmin();
@@ -45,7 +42,13 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const settings = await withTransaction(async (client) => {
-      const current = await getStorageSettings(client);
+      const state = await lockStorageSettingsForSave(client);
+      const current = state.current;
+      validateStorageSettingsMutation({
+        current,
+        next: parsed.data,
+        hasObjectState: state.hasObjectState,
+      });
       const id = current?.id ?? randomUUID();
       const secret = parsed.data.secret.trim();
       if (!secret && !current) throw new MissingSecretError();
@@ -77,6 +80,9 @@ export async function POST(request: Request): Promise<Response> {
         { fieldErrors: { secret: ["首次配置必须填写 Secret"] } },
         { status: 400 },
       );
+    }
+    if (error instanceof StorageLocationFrozenError) {
+      return NextResponse.json({ error: error.message }, { status: 409 });
     }
     throw error;
   }

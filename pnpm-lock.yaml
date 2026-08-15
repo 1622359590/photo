@@ -102,9 +102,19 @@ importers:
       '@team-photo/oss':
         specifier: workspace:*
         version: link:../../packages/oss
+      ali-oss:
+        specifier: 6.23.0
+        version: 6.23.0(proxy-agent@5.0.0)
+      pg:
+        specifier: 8.16.3
+        version: 8.16.3
       sharp:
         specifier: 0.35.3
         version: 0.35.3(@types/node@22.17.2)
+    devDependencies:
+      esbuild:
+        specifier: 0.25.12
+        version: 0.25.12
 
   packages/contracts:
     dependencies:

@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import type { CSSProperties } from "react";
 
 import { PhotoWall, type PublicGalleryItem } from "@/components/gallery/photo-wall";
+import { resolveCoverKeys } from "@/server/cover-assets";
 
 export const dynamic = "force-dynamic";
 
@@ -26,8 +27,9 @@ export default async function PublicAlbumPage({
     getStorageSettings(),
   ]);
   const publicDomain = storage?.publicDomain ?? null;
-  let desktopCoverUrl = publicAssetUrl(publicDomain, event.desktopCoverKey);
-  let mobileCoverUrl = publicAssetUrl(publicDomain, event.mobileCoverKey);
+  const coverKeys = resolveCoverKeys(event.desktopCoverKey, event.mobileCoverKey);
+  let desktopCoverUrl = publicAssetUrl(publicDomain, coverKeys.desktop);
+  let mobileCoverUrl = publicAssetUrl(publicDomain, coverKeys.mobile);
   let logoUrl = publicAssetUrl(publicDomain, event.logoKey);
   if (storage && !publicDomain) {
     const adapter = createOssAdapter({
@@ -51,8 +53,8 @@ export default async function PublicAlbumPage({
           ).url
         : "";
     [desktopCoverUrl, mobileCoverUrl, logoUrl] = await Promise.all([
-      sign(event.desktopCoverKey),
-      sign(event.mobileCoverKey),
+      sign(coverKeys.desktop),
+      sign(coverKeys.mobile),
       sign(event.logoKey),
     ]);
   }
@@ -106,6 +108,7 @@ export default async function PublicAlbumPage({
         eventSlug={event.slug}
         initialPhotos={photos}
         initialCursor={initialPage.nextCursor}
+        initialPublicationCursor={initialPage.highWaterCursor}
       />
     </main>
   );

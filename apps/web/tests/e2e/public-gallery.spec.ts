@@ -73,6 +73,19 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       "data-desktop-cover-key",
       "covers/album-b-desktop.jpg",
     );
+    await pool.query(
+      "UPDATE events SET desktop_cover_key = '', mobile_cover_key = 'covers/mobile-only.jpg' WHERE id = $1",
+      [seed.secondEventId],
+    );
+    await page.reload();
+    await expect(page.getByTestId("album-cover").locator("picture img")).toHaveAttribute(
+      "src",
+      /covers\/mobile-only\.jpg/,
+    );
+    await pool.query(
+      "UPDATE events SET desktop_cover_key = 'covers/album-b-desktop.jpg', mobile_cover_key = 'covers/album-b-mobile.jpg' WHERE id = $1",
+      [seed.secondEventId],
+    );
     await pool.query("UPDATE storage_settings SET public_domain = NULL WHERE singleton = true");
     await page.reload();
     await expect(page.getByTestId("album-cover").locator("picture img")).toHaveAttribute(
@@ -182,6 +195,13 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     expect(new Set([...firstPage.photos, ...secondPage.photos].map((photo) => photo.id)).size).toBe(
       80,
     );
+    expect((await request.get(
+      `/api/public/events/${seed.albumSlug}/photos?cursor=${encodeURIComponent(Buffer.from(JSON.stringify({
+        publishedAt: new Date().toISOString(),
+        id: "notauuid0-0000-4000-8000-000000000000",
+      })).toString("base64url"))}`,
+    )).status()).toBe(400);
+    expect((await request.get("/api/public/photos/not-a-uuid/image?variant=thumbnail")).status()).toBe(404);
 
     await pool.query(
       `UPDATE photos
@@ -200,6 +220,27 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     const restoredFirst = await request.get(`/api/public/events/${seed.albumSlug}/photos?limit=60`);
     expect(((await restoredFirst.json()) as { photos: Array<{ id: string }> }).photos[0]?.id).toBe(
       seed.restoredPhotoId,
+    );
+
+    const knownHeadId = await page.locator("[data-photo-id]").first().getAttribute("data-photo-id");
+    if (!knownHeadId) throw new Error("Expected a known publication head");
+    const loadedBeforeKnownHead = Number(
+      await page.locator("[data-gallery-focus-fallback]").getAttribute("data-loaded-photo-count"),
+    );
+    await seedCatchUpPhotos(pool, seed.albumEventId, 2);
+    await pool.query("UPDATE photos SET status = 'hidden' WHERE id = $1", [knownHeadId]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await pool.query(
+      "UPDATE photos SET status = 'published', published_at = CURRENT_TIMESTAMP WHERE id = $1",
+      [knownHeadId],
+    );
+    await page.evaluate(() =>
+      (window as typeof window & { __runGalleryPoll?: () => void }).__runGalleryPoll?.(),
+    );
+    await expect(page.locator("[data-gallery-focus-fallback]")).toHaveAttribute(
+      "data-loaded-photo-count",
+      String(loadedBeforeKnownHead + 2),
+      { timeout: 3_000 },
     );
 
     const firstThumbnail = page.locator("[data-photo-id]").first();
@@ -227,12 +268,6 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       String(openingBeforeResize.targetWidth),
     );
     const openingRetarget = await clone.evaluate((element) => {
-      const frameRect = (frame: ComputedKeyframe) => ({
-        left: Number.parseFloat(String(frame.left)),
-        top: Number.parseFloat(String(frame.top)),
-        width: Number.parseFloat(String(frame.width)),
-        height: Number.parseFloat(String(frame.height)),
-      });
       const target = {
         left: Number(element.getAttribute("data-target-left")),
         top: Number(element.getAttribute("data-target-top")),
@@ -241,23 +276,21 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       };
       const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
       const frames = effect?.getKeyframes() ?? [];
-      const first = frames[0];
-      const last = frames.at(-1);
       return {
         target,
-        cancelled: {
-          left: Number(element.getAttribute("data-cancelled-left")),
-          top: Number(element.getAttribute("data-cancelled-top")),
-          width: Number(element.getAttribute("data-cancelled-width")),
-          height: Number(element.getAttribute("data-cancelled-height")),
+        inline: {
+          left: Number.parseFloat(element.style.left),
+          top: Number.parseFloat(element.style.top),
+          width: Number.parseFloat(element.style.width),
+          height: Number.parseFloat(element.style.height),
         },
-        first: first ? frameRect(first) : null,
-        last: last ? frameRect(last) : null,
+        properties: Array.from(new Set(frames.flatMap((frame) =>
+          Object.keys(frame).filter((key) => !["offset", "computedOffset", "easing", "composite"].includes(key)),
+        ))).sort(),
       };
     });
-    expect(openingRetarget.first).not.toBeNull();
-    expectRectsClose(openingRetarget.first!, openingRetarget.cancelled, 0.1);
-    expect(openingRetarget.last).toEqual(openingRetarget.target);
+    expect(openingRetarget.inline).toEqual(openingRetarget.target);
+    expect(openingRetarget.properties).toEqual(["opacity", "transform"]);
     await page.evaluate(() => {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
       Object.defineProperty(window, "innerHeight", { configurable: true, value: 700 });
@@ -269,12 +302,6 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
     const orientationRetarget = await clone.evaluate((element) => {
       const effect = element.getAnimations()[0]?.effect as KeyframeEffect | null | undefined;
       const frames = effect?.getKeyframes() ?? [];
-      const frameRect = (frame: ComputedKeyframe) => ({
-        left: Number.parseFloat(String(frame.left)),
-        top: Number.parseFloat(String(frame.top)),
-        width: Number.parseFloat(String(frame.width)),
-        height: Number.parseFloat(String(frame.height)),
-      });
       return {
         target: {
           left: Number(element.getAttribute("data-target-left")),
@@ -282,21 +309,21 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
           width: Number(element.getAttribute("data-target-width")),
           height: Number(element.getAttribute("data-target-height")),
         },
-        cancelled: {
-          left: Number(element.getAttribute("data-cancelled-left")),
-          top: Number(element.getAttribute("data-cancelled-top")),
-          width: Number(element.getAttribute("data-cancelled-width")),
-          height: Number(element.getAttribute("data-cancelled-height")),
+        inline: {
+          left: Number.parseFloat(element.style.left),
+          top: Number.parseFloat(element.style.top),
+          width: Number.parseFloat(element.style.width),
+          height: Number.parseFloat(element.style.height),
         },
-        first: frames[0] ? frameRect(frames[0]) : null,
-        last: frames.at(-1) ? frameRect(frames.at(-1)!) : null,
+        properties: Array.from(new Set(frames.flatMap((frame) =>
+          Object.keys(frame).filter((key) => !["offset", "computedOffset", "easing", "composite"].includes(key)),
+        ))).sort(),
       };
     });
-    expect(orientationRetarget.first).not.toBeNull();
-    expectRectsClose(orientationRetarget.first!, orientationRetarget.cancelled, 0.1);
-    expect(orientationRetarget.last).toEqual(orientationRetarget.target);
+    expect(orientationRetarget.inline).toEqual(orientationRetarget.target);
+    expect(orientationRetarget.properties).toEqual(["opacity", "transform"]);
     await expect(dialog).toBeVisible();
-    await expect(clone).toHaveAttribute("data-motion", "rect");
+    await expect(clone).toHaveAttribute("data-motion", "flip");
     await expect(clone).toHaveAttribute("data-duration", "360");
     const measuredSource = await clone.evaluate((element) => ({
       left: Number(element.getAttribute("data-source-left")),
@@ -314,10 +341,7 @@ test("public album uses gap-free rows, cursor paging, and physical viewer motion
       width: Number.parseFloat(element.style.width),
       height: Number.parseFloat(element.style.height),
     }));
-    expect(Math.abs(initialInlineRect.left - measuredSource.left)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(initialInlineRect.top - measuredSource.top)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(initialInlineRect.width - measuredSource.width)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(initialInlineRect.height - measuredSource.height)).toBeLessThanOrEqual(0.1);
+    expect(initialInlineRect).toEqual(orientationRetarget.target);
     await expect(dialog).toHaveAttribute("data-active-photo-id", firstId ?? "");
     await expect(dialog.locator("[data-viewer-neighbor]").first()).toHaveCSS(
       "filter",

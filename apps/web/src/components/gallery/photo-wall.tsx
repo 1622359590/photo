@@ -11,6 +11,8 @@ import {
 
 import { layoutJustified } from "./justified-layout";
 import { PhotoViewer } from "./photo-viewer";
+import { advancePublicationHighWater } from "./publication-poll";
+import { visibleRowRange } from "./virtualized-range";
 
 export type PublicGalleryItem = {
   id: string;
@@ -24,6 +26,7 @@ export type PublicGalleryItem = {
 type GalleryResponse = {
   photos: PublicGalleryItem[];
   nextCursor: string | null;
+  highWaterCursor: string | null;
   photoCount: number;
 };
 
@@ -37,10 +40,12 @@ export function PhotoWall({
   eventSlug,
   initialPhotos,
   initialCursor,
+  initialPublicationCursor,
 }: {
   eventSlug: string;
   initialPhotos: PublicGalleryItem[];
   initialCursor: string | null;
+  initialPublicationCursor: string | null;
 }) {
   const [photos, setPhotos] = useState(initialPhotos);
   const [nextCursor, setNextCursor] = useState(initialCursor);
@@ -55,6 +60,7 @@ export function PhotoWall({
   const photosRef = useRef(photos);
   const rowsRef = useRef<ReturnType<typeof layoutJustified>>([]);
   const pollingRef = useRef(false);
+  const publicationCursorRef = useRef(initialPublicationCursor);
   const viewerGenerationRef = useRef(0);
   const gap = mobileGap ? 6 : 10;
   const targetHeight = containerWidth < 540 ? 150 : containerWidth < 1100 ? 220 : 260;
@@ -137,28 +143,30 @@ export function PhotoWall({
       if (document.visibilityState !== "visible" || pollingRef.current) return;
       pollingRef.current = true;
       try {
-        const known = new Set(photosRef.current.map((photo) => photo.id));
         const incoming: PublicGalleryItem[] = [];
+        const highWater = publicationCursorRef.current;
+        if (!highWater) return;
         let cursor: string | null = null;
-        let overlap = false;
+        let nextHighWater = highWater;
+        let isFirstPage = true;
         do {
           const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "";
           const response = await fetch(
-            `/api/public/events/${encodeURIComponent(eventSlug)}/photos?limit=60${query}`,
+            `/api/public/events/${encodeURIComponent(eventSlug)}/photos?limit=60&after=${encodeURIComponent(highWater)}${query}`,
             { cache: "no-store" },
           );
           if (!response.ok) return;
           const page = (await response.json()) as GalleryResponse;
-          for (const photo of page.photos) {
-            if (known.has(photo.id)) {
-              overlap = true;
-              break;
-            }
-            known.add(photo.id);
-            incoming.push(photo);
-          }
+          nextHighWater = advancePublicationHighWater(
+            nextHighWater,
+            page.highWaterCursor,
+            isFirstPage,
+          );
+          isFirstPage = false;
+          incoming.push(...page.photos);
           cursor = page.nextCursor;
-        } while (!overlap && cursor);
+        } while (cursor);
+        publicationCursorRef.current = nextHighWater;
         if (incoming.length > 0) {
           setPhotos((current) => {
             const updated = prependUnseen(current, incoming);
@@ -180,12 +188,12 @@ export function PhotoWall({
   }, [eventSlug]);
 
   const visibleRows = useMemo(() => {
-    if (rows.length === 0) return [];
-    const firstVisible = rows.findIndex((row) => row.top + row.height >= viewport.top);
-    const lastVisible = findLastIndex(rows, (row) => row.top <= viewport.bottom);
-    const first = Math.max(0, (firstVisible < 0 ? 0 : firstVisible) - 2);
-    const last = Math.min(rows.length - 1, (lastVisible < 0 ? 0 : lastVisible) + 2);
-    return rows.slice(first, last + 1).map((row, offset) => ({ row, index: first + offset }));
+    const range = visibleRowRange(rows, viewport, 2);
+    if (!range) return [];
+    return rows.slice(range.first, range.last + 1).map((row, offset) => ({
+      row,
+      index: range.first + offset,
+    }));
   }, [rows, viewport]);
 
   const resolvePhotoRect = useCallback((photoId: string): DOMRect | null => {
@@ -306,11 +314,4 @@ function prependUnseen(current: PublicGalleryItem[], incoming: PublicGalleryItem
   const seen = new Set(current.map((photo) => photo.id));
   const newPhotos = incoming.filter((photo) => !seen.has(photo.id));
   return newPhotos.length > 0 ? [...newPhotos, ...current] : current;
-}
-
-function findLastIndex<T>(values: readonly T[], predicate: (value: T) => boolean): number {
-  for (let index = values.length - 1; index >= 0; index -= 1) {
-    if (predicate(values[index]!)) return index;
-  }
-  return -1;
 }

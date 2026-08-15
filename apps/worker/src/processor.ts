@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { join } from "node:path";
 
 import {
   completeJob,
@@ -14,21 +14,22 @@ import {
   rescheduleRejectedUploadCleanup,
   type CompletedMedia,
   type MediaJobRecord,
-} from "@team-photo/db";
+} from "@team-photo/db/node";
 import {
   createOssAdapter,
   decryptSecret,
   masterKeyFromBase64,
   type OssAdapter,
   type StorageConnectionSettings,
-} from "@team-photo/oss";
+} from "@team-photo/oss/node";
 
-import { deriveImage, type DerivedImage } from "./derivatives";
+import { runDerivativeSubprocess } from "./derivative-process";
+import type { DerivedImage } from "./derivatives";
 
 const IMAGE_TIMEOUT_MS = 30_000;
 const CLEANUP_MAX_BACKOFF_SECONDS = 300;
 
-type MediaStorageAdapter = Pick<OssAdapter, "get" | "put" | "delete">;
+type MediaStorageAdapter = Pick<OssAdapter, "getToFile" | "put" | "delete">;
 type LeasedMediaJob = Pick<
   MediaJobRecord,
   "id" | "eventId" | "photoId" | "originalKey" | "originalContentType" | "attempts"
@@ -65,9 +66,9 @@ export async function processLeasedMediaJob(
   try {
     storage = await dependencies.loadStorage();
     directory = await mkdtemp(join(tmpdir(), "team-photo-media-"));
-    const inputPath = join(directory, `original${extensionFromKey(job.originalKey)}`);
-    await writeFile(inputPath, objectBody(await storage.adapter.get(job.originalKey)));
-    const derived = await withTimeout(dependencies.derive(inputPath, directory), IMAGE_TIMEOUT_MS);
+    const inputPath = join(directory, `original${extensionFromContentType(job.originalContentType)}`);
+    await storage.adapter.getToFile(job.originalKey, inputPath);
+    const derived = await dependencies.derive(inputPath, directory);
     const prefix = `derived/${job.eventId}/${job.photoId}/attempt-${job.attempts}-${dependencies.attemptDiscriminator()}`;
     const thumbnailKey = `${prefix}/thumb.jpg`;
     const displayKey = `${prefix}/display.jpg`;
@@ -122,7 +123,11 @@ export function cleanupBackoffMilliseconds(attempts: number): number {
 
 const productionDependencies: ProcessLeasedMediaJobDependencies = {
   loadStorage: loadMediaStorage,
-  derive: deriveImage,
+  derive: (inputPath, outputDir) => runDerivativeSubprocess({
+    inputPath,
+    outputDir,
+    timeoutMs: IMAGE_TIMEOUT_MS,
+  }),
   attemptDiscriminator: randomUUID,
   complete: completeJob,
   fail: failJob,
@@ -180,21 +185,19 @@ function masterKey(): Buffer {
   return masterKeyFromBase64(encoded);
 }
 
-function objectBody(value: unknown): Buffer {
-  if (Buffer.isBuffer(value)) return value;
-  if (typeof value === "string") return Buffer.from(value);
-  if (value && typeof value === "object" && "content" in value) {
-    const content = value.content;
-    if (Buffer.isBuffer(content)) return content;
-    if (content instanceof Uint8Array) return Buffer.from(content);
-    if (typeof content === "string") return Buffer.from(content);
-  }
-  throw new Error("OSS 下载响应无效");
-}
-
-function extensionFromKey(objectKey: string): string {
-  const extension = extname(objectKey);
-  return extension ? extension : ".jpg";
+function extensionFromContentType(contentType: string): string {
+  const normalized = contentType.split(";", 1)[0]?.trim().toLowerCase();
+  return {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/heic": ".heic",
+    "image/heif": ".heif",
+    "image/x-adobe-dng": ".dng",
+    "image/x-canon-cr2": ".cr2",
+    "image/x-nikon-nef": ".nef",
+    "image/x-sony-arw": ".arw",
+  }[normalized ?? ""] ?? ".bin";
 }
 
 function safeImageError(error: unknown): string {
@@ -209,18 +212,4 @@ function safeCleanupError(error: unknown): string {
     return error.message;
   }
   return "拒绝上传文件清理失败，将稍后重试";
-}
-
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("图片处理超时")), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }

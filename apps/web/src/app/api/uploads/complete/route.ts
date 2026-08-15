@@ -1,6 +1,7 @@
 import {
   createPhotoAfterUpload,
   enqueueRejectedUploadCleanup,
+  getEventBySlug,
   getStorageSettings,
 } from "@team-photo/db";
 import { createOssAdapter, decryptSecret, isAllowedUploadType, masterKeyFromBase64 } from "@team-photo/oss";
@@ -11,6 +12,7 @@ import { uploadSessionKeyFromBase64 } from "@/server/uploads/token";
 
 export const POST = createCompleteUploadHandler({
   getUploadSession,
+  getEventBySlug,
   sessionKey: () => uploadSessionKeyFromBase64(requiredSessionKey()),
   getStorageSettings,
   createAdapter: (settings) =>

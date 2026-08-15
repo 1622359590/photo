@@ -2,11 +2,13 @@ import { findPublishedPhotoAsset, getStorageSettings } from "@team-photo/db";
 import { createOssAdapter, decryptSecret, masterKeyFromBase64 } from "@team-photo/oss";
 
 import { createPublicImageHandler } from "@/server/public-image-handler";
+import { isStrictUuid } from "@/server/uuid";
 
 type RouteContext = { params: Promise<{ photoId: string }> };
 
 export async function HEAD(request: Request, context: RouteContext): Promise<Response> {
   const { photoId } = await context.params;
+  if (!isStrictUuid(photoId)) return notFound();
   const variant = new URL(request.url).searchParams.get("variant") === "thumbnail"
     ? "thumbnail"
     : "display";

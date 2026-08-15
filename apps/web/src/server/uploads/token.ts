@@ -1,6 +1,9 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-export const uploadSessionCookieName = "team_photo_upload_session";
+export function uploadSessionCookieName(eventSlug: string): string {
+  if (!/^[a-z0-9-]{3,64}$/.test(eventSlug)) throw new Error("Invalid event slug");
+  return `team_photo_upload_session_${eventSlug}`;
+}
 const uploadSessionLifetimeMilliseconds = 30 * 60 * 1_000;
 
 export type UploadTokenStore = {
@@ -46,6 +49,9 @@ export function createUploadUrls(input: {
 }
 
 export function uploadSessionKeyFromBase64(value: string): Buffer {
+  if (value.length === 0 || Buffer.from(value, "base64").toString("base64") !== value) {
+    throw new Error("UPLOAD_SESSION_KEY_B64 必须使用 canonical Base64");
+  }
   const key = Buffer.from(value, "base64");
   if (key.length !== 32) throw new Error("UPLOAD_SESSION_KEY_B64 必须解码为 32 字节");
   return key;

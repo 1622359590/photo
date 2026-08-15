@@ -5,7 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { runMigrations } from "../../packages/db/src/migrate";
 import { setPhotoVisibility } from "../../packages/db/src/repositories/media-jobs";
-import { listPublishedPhotos } from "../../packages/db/src/repositories/public-gallery";
+import {
+  listPublishedPhotos,
+  listPublishedPhotosAfter,
+} from "../../packages/db/src/repositories/public-gallery";
 
 const databaseUrl = process.env.DATABASE_URL;
 const schema = `public_gallery_${randomUUID().replaceAll("-", "")}`;
@@ -127,5 +130,53 @@ describe("public gallery repository", () => {
     expect(second.photos).toHaveLength(2);
     expect(new Set([...first.photos, ...second.photos].map((photo) => photo.id))).toEqual(new Set([...ids, lateId]));
     expect(second.nextCursor).toBeNull();
+  });
+
+  it("exhausts every publication newer than a high-water cursor even when a known republished photo is the head", async () => {
+    const fixture = await inSchema(async (client) => {
+      const event = await client.query<{ id: string }>(
+        `INSERT INTO events (name, slug, event_date)
+         VALUES ('高水位发布', $1, '2026-08-14') RETURNING id`,
+        [`high-water-${randomUUID().slice(0, 8)}`],
+      );
+      const known = await client.query<{ id: string }>(
+        `INSERT INTO photos (
+          event_id, original_key, original_name, original_content_type, original_size_bytes,
+          thumbnail_key, display_key, width, height, status, published_at
+        ) VALUES ($1, $2, 'known.jpg', 'image/jpeg', 100, $3, $4, 1200, 800,
+          'published', CURRENT_TIMESTAMP - INTERVAL '1 minute') RETURNING id`,
+        [event.rows[0]!.id, `originals/${randomUUID()}`, `thumbs/${randomUUID()}`, `display/${randomUUID()}`],
+      );
+      return { eventId: event.rows[0]!.id, knownId: known.rows[0]!.id };
+    });
+    const initial = await inSchema((client) => listPublishedPhotos(fixture.eventId, null, 60, client));
+    expect(initial.highWaterCursor).toBeTruthy();
+
+    const unseenId = await inSchema(async (client) => {
+      const unseen = await client.query<{ id: string }>(
+        `INSERT INTO photos (
+          event_id, original_key, original_name, original_content_type, original_size_bytes,
+          thumbnail_key, display_key, width, height, status, published_at
+        ) VALUES ($1, $2, 'unseen.jpg', 'image/jpeg', 100, $3, $4, 1200, 800,
+          'published', CURRENT_TIMESTAMP) RETURNING id`,
+        [fixture.eventId, `originals/${randomUUID()}`, `thumbs/${randomUUID()}`, `display/${randomUUID()}`],
+      );
+      await client.query("SELECT pg_sleep(0.01)");
+      await setPhotoVisibility(fixture.knownId, false, client);
+      await setPhotoVisibility(fixture.knownId, true, client);
+      return unseen.rows[0]!.id;
+    });
+
+    const first = await inSchema((client) =>
+      listPublishedPhotosAfter(fixture.eventId, initial.highWaterCursor!, null, 1, client),
+    );
+    const second = await inSchema((client) =>
+      listPublishedPhotosAfter(fixture.eventId, initial.highWaterCursor!, first.nextCursor, 1, client),
+    );
+
+    expect(first.photos.map((photo) => photo.id)).toEqual([fixture.knownId]);
+    expect(second.photos.map((photo) => photo.id)).toEqual([unseenId]);
+    expect(second.nextCursor).toBeNull();
+    expect(first.highWaterCursor).not.toBe(initial.highWaterCursor);
   });
 });

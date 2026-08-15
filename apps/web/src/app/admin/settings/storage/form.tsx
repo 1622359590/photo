@@ -4,12 +4,16 @@ import type { PublicStorageSettings } from "@team-photo/oss";
 
 export function StorageSettingsForm({
   settings,
+  connectionState,
 }: {
   settings?: PublicStorageSettings;
+  connectionState?: "ok" | "failed" | undefined;
 }) {
   return (
     <main>
       <h1>对象存储设置</h1>
+      {connectionState === "ok" ? <p role="status">存储连接测试成功</p> : null}
+      {connectionState === "failed" ? <p role="alert">存储连接测试失败</p> : null}
       <form action="/api/admin/settings/storage" method="post">
         <p>
           <label>

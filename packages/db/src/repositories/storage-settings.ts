@@ -57,6 +57,31 @@ export async function getStorageSettings(
   return result.rows[0] ? toStorageSettings(result.rows[0]) : null;
 }
 
+export async function lockStorageSettingsForSave(client: PoolClient): Promise<{
+  current: StorageSettingsRecord | null;
+  hasObjectState: boolean;
+}> {
+  await client.query("SELECT pg_advisory_xact_lock(741025031904::bigint)");
+  const [current, state] = await Promise.all([
+    getStorageSettings(client),
+    client.query<{ has_object_state: boolean }>(
+      `SELECT (
+        EXISTS (SELECT 1 FROM photos)
+        OR EXISTS (SELECT 1 FROM media_jobs)
+        OR EXISTS (SELECT 1 FROM rejected_upload_cleanups)
+        OR EXISTS (
+          SELECT 1 FROM events
+          WHERE desktop_cover_key <> '' OR mobile_cover_key <> '' OR logo_key <> ''
+        )
+      ) AS has_object_state`,
+    ),
+  ]);
+  return {
+    current,
+    hasObjectState: state.rows[0]?.has_object_state ?? false,
+  };
+}
+
 export async function saveStorageSettings(
   input: SaveStorageSettingsInput,
   client?: Queryable,

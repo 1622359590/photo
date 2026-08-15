@@ -4,6 +4,7 @@ import { z } from "zod";
 import { verifyUploadReceipt } from "./token";
 
 const completeSchema = z.object({
+  eventSlug: z.string().trim().regex(/^[a-z0-9-]{3,64}$/),
   objectKey: z.string().min(1).max(2_048),
   fileName: z.string().trim().min(1).max(1_024),
   contentType: z.string().trim().min(1).max(255),
@@ -24,7 +25,8 @@ type CleanupEnqueuer = {
 };
 
 export function createCompleteUploadHandler<Settings extends CompleteStorageSettings>(dependencies: {
-  getUploadSession: () => Promise<{ eventId: string } | null>;
+  getUploadSession: (eventSlug: string) => Promise<{ eventId: string } | null>;
+  getEventBySlug: (eventSlug: string) => Promise<{ id: string } | null>;
   sessionKey: () => Buffer;
   now?: () => Date;
   getStorageSettings: () => Promise<Settings | null>;
@@ -41,20 +43,40 @@ export function createCompleteUploadHandler<Settings extends CompleteStorageSett
 }): (request: Request) => Promise<Response> {
   const now = dependencies.now ?? (() => new Date());
   return async (request) => {
-    const session = await dependencies.getUploadSession();
-    if (!session) return NextResponse.json({ error: "上传会话已失效" }, { status: 401 });
     const parsed = completeSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: "上传完成信息无效" }, { status: 400 });
+    const [session, event] = await Promise.all([
+      dependencies.getUploadSession(parsed.data.eventSlug),
+      dependencies.getEventBySlug(parsed.data.eventSlug),
+    ]);
+    if (!session) return NextResponse.json({ error: "上传会话已失效" }, { status: 401 });
+    if (!event || event.id !== session.eventId) {
+      return NextResponse.json({ error: "上传会话与活动不匹配" }, { status: 403 });
+    }
     const input = { ...parsed.data, contentType: parsed.data.contentType.toLowerCase() };
-    if (
-      new Date(input.expiresAt).getTime() <= now().getTime() ||
-      !verifyUploadReceipt({ ...input, eventId: session.eventId, key: dependencies.sessionKey() })
-    ) {
+    const receiptValid = verifyUploadReceipt({
+      ...input,
+      eventId: session.eventId,
+      key: dependencies.sessionKey(),
+    });
+    if (!receiptValid) {
       return NextResponse.json({ error: "上传授权已失效" }, { status: 403 });
     }
 
     const settings = await dependencies.getStorageSettings();
     if (!settings) return NextResponse.json({ error: "尚未配置对象存储" }, { status: 400 });
+    if (new Date(input.expiresAt).getTime() <= now().getTime()) {
+      try {
+        await dependencies.enqueueRejectedCleanup({
+          objectKey: input.objectKey,
+          storageSettingsId: settings.id,
+          safeError: "expired signed upload receipt",
+        });
+      } catch {
+        return NextResponse.json({ error: "上传授权已失效，清理任务入队失败" }, { status: 503 });
+      }
+      return NextResponse.json({ error: "上传授权已失效" }, { status: 403 });
+    }
     const adapter = dependencies.createAdapter(settings);
     let headResult: unknown;
     try {

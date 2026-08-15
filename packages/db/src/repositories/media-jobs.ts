@@ -228,13 +228,14 @@ export async function setPhotoVisibility(
 export async function findPhotoOriginal(photoId: string, client?: Queryable): Promise<{
   eventId: string;
   originalKey: string;
+  originalName: string;
 } | null> {
-  const result = await database(client).query<{ event_id: string; original_key: string }>(
-    "SELECT event_id, original_key FROM photos WHERE id = $1",
+  const result = await database(client).query<{ event_id: string; original_key: string; original_name: string }>(
+    "SELECT event_id, original_key, original_name FROM photos WHERE id = $1",
     [photoId],
   );
   const row = result.rows[0];
-  return row ? { eventId: row.event_id, originalKey: row.original_key } : null;
+  return row ? { eventId: row.event_id, originalKey: row.original_key, originalName: row.original_name } : null;
 }
 
 function database(client?: Queryable): Queryable {

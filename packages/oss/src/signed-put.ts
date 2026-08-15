@@ -103,7 +103,7 @@ export async function issueSignedPut(input: IssueSignedPutInput): Promise<{
   headers: Record<string, string>;
   expiresAt: string;
 }> {
-  const { getEventById, getStorageSettings } = await import("@team-photo/db");
+  const { getEventById, getStorageSettings } = await import("@team-photo/db/node");
   const issuer = createSignedPutIssuer({
     getEventById,
     getStorageSettings,

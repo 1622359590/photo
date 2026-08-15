@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { PublicGalleryItem } from "./photo-wall";
+import { closingMotionKeyframes, normalMotionKeyframes } from "./viewer-motion";
 
 type MotionPhase = "opening" | "open" | "closing";
 type Rect = { left: number; top: number; width: number; height: number };
@@ -47,13 +48,6 @@ export function PhotoViewer({
     [photo.height, photo.width, viewport.height, viewport.width],
   );
   const duration = reducedMotion ? 120 : 360;
-  const renderedRect = reducedMotion
-    ? targetRect
-    : phase === "opening"
-      ? source
-      : phase === "closing"
-        ? closeMotion?.from ?? targetRect
-        : targetRect;
 
   useEffect(() => {
     closeButtonRef.current?.focus();
@@ -73,7 +67,11 @@ export function PhotoViewer({
     const clone = cloneRef.current;
     if (!clone || phase !== "opening") return;
     const previousAnimation = animationRef.current;
-    const start = reducedMotion ? targetRect : toRect(clone.getBoundingClientRect());
+    const start = reducedMotion
+      ? targetRect
+      : previousAnimation
+        ? toRect(clone.getBoundingClientRect())
+        : source;
     const startOpacity = previousAnimation
       ? Number.parseFloat(getComputedStyle(clone).opacity)
       : 0;
@@ -81,7 +79,7 @@ export function PhotoViewer({
     const generation = ++animationGenerationRef.current;
     const frames: Keyframe[] = reducedMotion
       ? [{ opacity: startOpacity }, { opacity: 1 }]
-      : [rectFrame(start), rectFrame(targetRect)];
+      : normalMotionKeyframes(start, targetRect);
     const animation = clone.animate(frames, {
       duration,
       easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
@@ -110,7 +108,7 @@ export function PhotoViewer({
     if (phase !== "closing" || !closeMotion || !cloneRef.current) return;
     const frames: Keyframe[] = reducedMotion
       ? [{ opacity: 1 }, { opacity: 0 }]
-      : [rectFrame(closeMotion.from), rectFrame(closeMotion.to)];
+      : closingMotionKeyframes(closeMotion.from, closeMotion.to, targetRect);
     const animation = cloneRef.current.animate(frames, {
       duration,
       easing: reducedMotion ? "linear" : "cubic-bezier(.2,.8,.2,1)",
@@ -198,7 +196,7 @@ export function PhotoViewer({
         className="viewer-clone"
         data-viewer-clone
         data-phase={phase}
-        data-motion={reducedMotion ? "opacity" : "rect"}
+        data-motion={reducedMotion ? "opacity" : "flip"}
         data-duration={duration}
         data-source-left={source.left}
         data-source-top={source.top}
@@ -214,7 +212,7 @@ export function PhotoViewer({
         data-close-start-height={closeMotion?.from.height}
         src={photo.displayUrl}
         alt={`照片 ${activeIndex + 1}`}
-        style={renderedRect}
+        style={{ ...targetRect, transformOrigin: "top left" }}
       />
       <div className="viewer-toolbar">
         <span className="viewer-counter">
@@ -242,10 +240,6 @@ function containRect(width: number, height: number, viewportWidth: number, viewp
   const renderedWidth = width * scale;
   const renderedHeight = height * scale;
   return { left: (viewportWidth - renderedWidth) / 2, top: (viewportHeight - renderedHeight) / 2, width: renderedWidth, height: renderedHeight };
-}
-
-function rectFrame(rect: Rect): Keyframe {
-  return { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, opacity: 1 };
 }
 
 function toRect(rect: Rect): Rect {

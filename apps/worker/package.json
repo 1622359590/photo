@@ -3,14 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit -p tsconfig.json",
+    "build": "esbuild src/index.ts src/derivative-child.ts --bundle --platform=node --format=esm --outdir=dist --out-extension:.js=.mjs --external:ali-oss --external:pg --external:sharp",
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "start": "tsx src/index.ts"
+    "start": "node dist/index.mjs"
   },
   "dependencies": {
     "@team-photo/db": "workspace:*",
     "@team-photo/oss": "workspace:*",
+    "ali-oss": "6.23.0",
+    "pg": "8.16.3",
     "sharp": "0.35.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
   }
 }
