@@ -51,3 +51,12 @@ export {
   type CompletedMedia,
   type MediaJobRecord,
 } from "./repositories/media-jobs";
+export {
+  countPublishedPhotos,
+  findDownloadablePublicPhoto,
+  findPublishedPhotoAsset,
+  listPublishedPhotos,
+  type PublicGalleryPhoto,
+  type PublicPhotoAsset,
+  type PublishedPhotoPage,
+} from "./repositories/public-gallery";

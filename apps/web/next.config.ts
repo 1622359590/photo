@@ -12,7 +12,7 @@ const contentSecurityPolicy = [
   "font-src 'self' data:",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https:",
   "object-src 'none'",
   scriptPolicy,
   "style-src 'self' 'unsafe-inline'",

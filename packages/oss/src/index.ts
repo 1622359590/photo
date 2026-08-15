@@ -4,6 +4,7 @@ export {
   createOssAdapter,
   testStorageConnection,
   type OssAdapter,
+  type SignedGetRequest,
   type SignedPutRequest,
   type StorageConnectionSettings,
 } from "./client";
