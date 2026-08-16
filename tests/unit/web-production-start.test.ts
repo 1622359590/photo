@@ -7,5 +7,5 @@ it("exposes a network-reachable production web start command", async () => {
     await readFile(new URL("../../apps/web/package.json", import.meta.url), "utf8"),
   ) as { scripts?: Record<string, string> };
 
-  expect(manifest.scripts?.start).toBe("next start --hostname 0.0.0.0 --port 3000");
+  expect(manifest.scripts?.start).toBe("next start --hostname 0.0.0.0 --port 3200");
 });

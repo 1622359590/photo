@@ -25,6 +25,8 @@ pnpm --filter @team-photo/web start
 pnpm --filter @team-photo/worker start
 ```
 
+The production web process listens on `0.0.0.0:3200`. Point the BaoTa/Nginx reverse proxy to `http://127.0.0.1:3200`; expose only ports 80 and 443 publicly.
+
 The worker artifact is built at `apps/worker/dist/index.mjs`. A deployment health check can validate the exact Node startup boundary with `pnpm worker:smoke`. Run only one worker for the MVP; queue leasing remains safe if a replacement overlaps briefly. On shutdown, send `SIGTERM` and allow up to 45 seconds.
 
 OSS originals remain private. The optional access domain must be HTTPS and its connection test must be able to read the temporary test object. Event deletion hides the event immediately, cascades database children, and queues known private OSS keys for worker cleanup.

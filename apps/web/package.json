@@ -6,7 +6,7 @@
     "build": "next build",
     "dev": "next dev --hostname 127.0.0.1 --port 3100",
     "lint": "tsc --noEmit -p tsconfig.json",
-    "start": "next start --hostname 0.0.0.0 --port 3000",
+    "start": "next start --hostname 0.0.0.0 --port 3200",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
