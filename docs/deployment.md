@@ -18,9 +18,10 @@ ADMIN_USERNAME=owner ADMIN_PASSWORD='a deployment-secret of 16+ characters' pnpm
 
 The command refuses to run after any administrator exists. Remove `ADMIN_USERNAME` and `ADMIN_PASSWORD` from the process environment immediately afterward.
 
-Start the web bundle using the platform's Next.js production command and run one standalone worker process with:
+Start the production web bundle and one standalone worker process with:
 
 ```bash
+pnpm --filter @team-photo/web start
 pnpm --filter @team-photo/worker start
 ```
 
