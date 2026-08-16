@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 
 const execute = promisify(execFile);
 
-it("builds and starts the standalone worker under Node 22 without the web-only sentinel", async () => {
+it("builds and starts the standalone worker under the supported Node runtime without the web-only sentinel", async () => {
   await execute("pnpm", ["--filter", "@team-photo/worker", "build"], {
     cwd: process.cwd(),
     env: process.env,
