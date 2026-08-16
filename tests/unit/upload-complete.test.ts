@@ -98,7 +98,7 @@ describe("rejected upload completion", () => {
     expect(createPhotoAfterUpload).not.toHaveBeenCalled();
   });
 
-  it("rejects completion when the event slug does not match the session event", async () => {
+  it("rejects an invalid receipt before looking up an event", async () => {
     const key = randomBytes(32);
     const createPhotoAfterUpload = vi.fn();
     const getUploadSession = vi.fn().mockResolvedValue({ eventId: "00000000-0000-4000-8000-000000000001" });
@@ -129,7 +129,88 @@ describe("rejected upload completion", () => {
 
     expect(response.status).toBe(403);
     expect(getUploadSession).toHaveBeenCalledWith("winter-party");
-    expect(getEventBySlug).toHaveBeenCalledWith("winter-party");
+    expect(getEventBySlug).not.toHaveBeenCalled();
     expect(createPhotoAfterUpload).not.toHaveBeenCalled();
+  });
+
+  it("queues the authenticated object when its event disappeared after signing", async () => {
+    const key = randomBytes(32);
+    const enqueueRejectedCleanup = vi.fn().mockResolvedValue(undefined);
+    const body = {
+      eventSlug: "deleted-party",
+      objectKey: "originals/deleted-event/upload/source",
+      fileName: "photo.jpg",
+      contentType: "image/jpeg",
+      sizeBytes: 100,
+      expiresAt: "2026-08-15T00:15:00.000Z",
+    };
+    const handler = createCompleteUploadHandler({
+      getUploadSession: async () => ({ eventId: "00000000-0000-4000-8000-000000000001" }),
+      getEventBySlug: async () => null,
+      sessionKey: () => key,
+      now: () => new Date("2026-08-15T00:00:00.000Z"),
+      getStorageSettings: async () => ({ id: "00000000-0000-4000-8000-000000000002", maxFileBytes: 100 }),
+      createAdapter: vi.fn(),
+      enqueueRejectedCleanup,
+      createPhotoAfterUpload: vi.fn(),
+      isAllowedUploadType: () => true,
+    });
+
+    const response = await handler(new Request("https://album.example/api/uploads/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        ...body,
+        receipt: createUploadReceipt({ ...body, eventId: "00000000-0000-4000-8000-000000000001", key }),
+      }),
+    }));
+
+    expect(response.status).toBe(409);
+    expect(enqueueRejectedCleanup).toHaveBeenCalledWith({
+      objectKey: body.objectKey,
+      storageSettingsId: "00000000-0000-4000-8000-000000000002",
+      safeError: "event unavailable after signed upload",
+    });
+  });
+
+  it("queues the object when the event is deleted between validation and photo creation", async () => {
+    const key = randomBytes(32);
+    const enqueueRejectedCleanup = vi.fn().mockResolvedValue(undefined);
+    const body = {
+      eventSlug: "closing-party",
+      objectKey: "originals/closing-event/upload/source",
+      fileName: "photo.jpg",
+      contentType: "image/jpeg",
+      sizeBytes: 100,
+      expiresAt: "2026-08-15T00:15:00.000Z",
+    };
+    const handler = createCompleteUploadHandler({
+      getUploadSession: async () => ({ eventId: "00000000-0000-4000-8000-000000000001" }),
+      getEventBySlug: async () => ({ id: "00000000-0000-4000-8000-000000000001" }),
+      sessionKey: () => key,
+      now: () => new Date("2026-08-15T00:00:00.000Z"),
+      getStorageSettings: async () => ({ id: "00000000-0000-4000-8000-000000000002", maxFileBytes: 100 }),
+      createAdapter: () => ({
+        head: async () => ({ res: { headers: { "content-length": "100", "content-type": "image/jpeg" } } }),
+        delete: vi.fn(),
+      }),
+      enqueueRejectedCleanup,
+      createPhotoAfterUpload: vi.fn().mockResolvedValue(null),
+      isAllowedUploadType: () => true,
+    });
+
+    const response = await handler(new Request("https://album.example/api/uploads/complete", {
+      method: "POST",
+      body: JSON.stringify({
+        ...body,
+        receipt: createUploadReceipt({ ...body, eventId: "00000000-0000-4000-8000-000000000001", key }),
+      }),
+    }));
+
+    expect(response.status).toBe(409);
+    expect(enqueueRejectedCleanup).toHaveBeenCalledWith({
+      objectKey: body.objectKey,
+      storageSettingsId: "00000000-0000-4000-8000-000000000002",
+      safeError: "event unavailable during upload completion",
+    });
   });
 });

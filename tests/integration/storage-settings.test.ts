@@ -128,4 +128,23 @@ describe("serialized storage settings", () => {
       client.release();
     }
   });
+
+  it("keeps storage frozen after a signed-upload fence even when the event disappears", async () => {
+    const client = await connect();
+    try {
+      const event = await client.query<{ id: string }>(
+        `INSERT INTO events (slug, name, event_date)
+         VALUES ($1, '已签发上传', '2026-08-15') RETURNING id`,
+        [`upload-grant-${randomUUID().slice(0, 8)}`],
+      );
+      await client.query("UPDATE storage_settings SET location_frozen_at = CURRENT_TIMESTAMP");
+      await client.query("DELETE FROM events WHERE id = $1", [event.rows[0]!.id]);
+
+      await client.query("BEGIN");
+      expect((await lockStorageSettingsForSave(client)).hasObjectState).toBe(true);
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  });
 });

@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 
-import { getPool } from "../client";
+import { getPool, withTransaction } from "../client";
 
 type Queryable = Pool | PoolClient;
 
@@ -70,6 +70,9 @@ export async function lockStorageSettingsForSave(client: PoolClient): Promise<{
         OR EXISTS (SELECT 1 FROM media_jobs)
         OR EXISTS (SELECT 1 FROM rejected_upload_cleanups)
         OR EXISTS (
+          SELECT 1 FROM storage_settings WHERE location_frozen_at IS NOT NULL
+        )
+        OR EXISTS (
           SELECT 1 FROM events
           WHERE desktop_cover_key <> '' OR mobile_cover_key <> '' OR logo_key <> ''
         )
@@ -80,6 +83,39 @@ export async function lockStorageSettingsForSave(client: PoolClient): Promise<{
     current,
     hasObjectState: state.rows[0]?.has_object_state ?? false,
   };
+}
+
+export type UploadSigningContext = {
+  event: { id: string; acceptingUploads: boolean } | null;
+  settings: StorageSettingsRecord | null;
+};
+
+export async function getUploadSigningContext(eventId: string): Promise<UploadSigningContext> {
+  return withTransaction((client) => lockUploadSigningContext(eventId, client));
+}
+
+export async function lockUploadSigningContext(
+  eventId: string,
+  client: PoolClient,
+): Promise<UploadSigningContext> {
+  await client.query("SELECT pg_advisory_xact_lock(741025031904::bigint)");
+  const eventResult = await client.query<{ id: string; accepting_uploads: boolean }>(
+    `SELECT id, accepting_uploads FROM events WHERE id = $1`,
+    [eventId],
+  );
+  const eventRow = eventResult.rows[0];
+  if (!eventRow) return { event: null, settings: null };
+  const event = { id: eventRow.id, acceptingUploads: eventRow.accepting_uploads };
+  if (!event.acceptingUploads) return { event, settings: null };
+
+  const settingsResult = await client.query<StorageSettingsRow>(
+    `UPDATE storage_settings SET
+       location_frozen_at = COALESCE(location_frozen_at, CURRENT_TIMESTAMP)
+     WHERE singleton = true
+     RETURNING ${returningColumns}`,
+  );
+  const settingsRow = settingsResult.rows[0];
+  return { event, settings: settingsRow ? toStorageSettings(settingsRow) : null };
 }
 
 export async function saveStorageSettings(

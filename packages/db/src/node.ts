@@ -21,11 +21,14 @@ export {
 } from "./repositories/events";
 export {
   getStorageSettings,
+  getUploadSigningContext,
   lockStorageSettingsForSave,
+  lockUploadSigningContext,
   saveStorageSettings,
   type SaveStorageSettingsInput,
   type StorageSecretEnvelope,
   type StorageSettingsRecord,
+  type UploadSigningContext,
 } from "./repositories/storage-settings";
 export { findUploadTokenHash, saveUploadTokenHash } from "./repositories/upload-tokens";
 export {

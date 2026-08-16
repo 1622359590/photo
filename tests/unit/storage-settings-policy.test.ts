@@ -46,7 +46,7 @@ describe("storage settings policy", () => {
         current,
         next: { ...current, secret: "", ...changed },
         hasObjectState: true,
-      })).toThrow("已有照片或清理任务");
+      })).toThrow("已签发上传或已有照片、清理任务");
     }
   });
 

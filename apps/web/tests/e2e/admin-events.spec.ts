@@ -93,6 +93,10 @@ test("event APIs return field errors for invalid dates and duplicate slugs", asy
     await expect(page).toHaveURL(/\/admin\/events$/);
 
     const api = page.context().request;
+    const malformedEvent = await api.delete("/api/admin/events/not-a-uuid");
+    expect(malformedEvent.status()).toBe(404);
+    const malformedUploadLink = await api.get("/api/admin/events/not-a-uuid/upload-link");
+    expect(malformedUploadLink.status()).toBe(404);
     const event = {
       slug: slugs[0],
       name: "接口校验活动",

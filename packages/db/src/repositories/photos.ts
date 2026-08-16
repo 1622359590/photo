@@ -17,7 +17,7 @@ export type PhotoRecord = {
 export type CreatePhotoAfterUploadInput = Pick<
   PhotoRecord,
   "eventId" | "originalKey" | "originalName" | "originalContentType" | "originalSizeBytes"
->;
+> & { eventSlug: string };
 
 type PhotoRow = {
   id: string;
@@ -39,12 +39,19 @@ const returningColumns = `
 export async function createPhotoAfterUpload(
   input: CreatePhotoAfterUploadInput,
   client?: PoolClient,
-): Promise<PhotoRecord> {
+): Promise<PhotoRecord | null> {
   if (client) return create(client, input);
   return withTransaction((transaction) => create(transaction, input));
 }
 
-async function create(client: PoolClient, input: CreatePhotoAfterUploadInput): Promise<PhotoRecord> {
+async function create(client: PoolClient, input: CreatePhotoAfterUploadInput): Promise<PhotoRecord | null> {
+  const event = await client.query<{ id: string }>(
+    `SELECT id FROM events
+     WHERE id = $1 AND slug = $2
+     FOR UPDATE`,
+    [input.eventId, input.eventSlug],
+  );
+  if (!event.rows[0]) return null;
   const inserted = await client.query<PhotoRow>(
     `INSERT INTO photos (
       event_id, original_key, original_name, original_content_type, original_size_bytes

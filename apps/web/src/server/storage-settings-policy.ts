@@ -39,7 +39,7 @@ export function validateStorageSettingsMutation(input: {
 
 export class StorageLocationFrozenError extends Error {
   constructor() {
-    super("已有照片或清理任务，不能修改 Region、Endpoint、Bucket 或访问凭据");
+    super("已签发上传或已有照片、清理任务，不能修改 Region、Endpoint、Bucket 或访问凭据");
   }
 }
 

@@ -40,11 +40,17 @@ export function UploadLinkCards({ eventId }: { eventId: string }) {
   }, [eventId]);
 
   async function rotate() {
-    if (links?.configured && !window.confirm("旋转上传二维码会立即让旧二维码失效，是否继续？")) return;
+    if (!links) return;
+    const confirmRotation = links.configured;
+    if (confirmRotation && !window.confirm("旋转上传二维码会立即让旧二维码失效，是否继续？")) return;
     setError(null);
-    const response = await fetch(`/api/admin/events/${eventId}/upload-link`, { method: "POST" });
+    const response = await fetch(`/api/admin/events/${eventId}/upload-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirmRotation }),
+    });
     if (!response.ok) {
-      setError("无法生成上传二维码");
+      setError(response.status === 409 ? "二维码状态已变化，请刷新页面后确认轮换" : "无法生成上传二维码");
       return;
     }
     setLinks((await response.json()) as typeof links);
@@ -53,8 +59,8 @@ export function UploadLinkCards({ eventId }: { eventId: string }) {
   return (
     <section aria-label="活动二维码">
       <h2>活动二维码</h2>
-      <button type="button" onClick={() => void rotate()}>
-        {links?.configured ? "旋转上传二维码" : "生成二维码"}
+      <button type="button" disabled={!links} onClick={() => void rotate()}>
+        {!links ? "读取二维码状态…" : links.configured ? "旋转上传二维码" : "生成二维码"}
       </button>
       {error ? <p role="alert">{error}</p> : null}
       {links ? (

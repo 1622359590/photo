@@ -27,3 +27,5 @@ pnpm --filter @team-photo/worker start
 The worker artifact is built at `apps/worker/dist/index.mjs`. A deployment health check can validate the exact Node startup boundary with `pnpm worker:smoke`. Run only one worker for the MVP; queue leasing remains safe if a replacement overlaps briefly. On shutdown, send `SIGTERM` and allow up to 45 seconds.
 
 OSS originals remain private. The optional access domain must be HTTPS and its connection test must be able to read the temporary test object. Event deletion hides the event immediately, cascades database children, and queues known private OSS keys for worker cleanup.
+
+The first issued PUT authorization permanently freezes the configured OSS Region, Endpoint, Bucket, AccessKey ID, and Secret for this installation. This prevents in-flight uploads from being stranded if an administrator edits storage settings. The access domain and maximum file-size policy remain editable. To move existing data to another OSS location, migrate the objects and database as a planned deployment instead of changing the live settings form.

@@ -9,12 +9,14 @@ import {
   validationError,
 } from "@/app/api/admin/events/route";
 import { requireAdmin } from "@/server/auth/require-admin";
+import { isStrictUuid } from "@/server/uuid";
 
 type RouteContext = { params: Promise<{ eventId: string }> };
 
 export async function GET(_request: Request, context: RouteContext): Promise<Response> {
   await requireAdmin();
   const { eventId } = await context.params;
+  if (!isStrictUuid(eventId)) return NextResponse.json({ error: "活动不存在" }, { status: 404 });
   const event = await getEventById(eventId);
   return event
     ? NextResponse.json({ event })
@@ -32,6 +34,7 @@ export async function POST(request: Request, context: RouteContext): Promise<Res
 export async function DELETE(_request: Request, context: RouteContext): Promise<Response> {
   await requireAdmin();
   const { eventId } = await context.params;
+  if (!isStrictUuid(eventId)) return NextResponse.json({ error: "活动不存在" }, { status: 404 });
   return (await deleteEvent(eventId))
     ? new Response(null, { status: 204 })
     : NextResponse.json({ error: "活动不存在" }, { status: 404 });
@@ -39,11 +42,12 @@ export async function DELETE(_request: Request, context: RouteContext): Promise<
 
 async function update(request: Request, context: RouteContext): Promise<Response> {
   await requireAdmin();
+  const { eventId } = await context.params;
+  if (!isStrictUuid(eventId)) return NextResponse.json({ error: "活动不存在" }, { status: 404 });
   const payload = await readEventPayload(request);
   const parsed = eventInputSchema.safeParse(payload);
   if (!parsed.success) return validationError(parsed.error);
 
-  const { eventId } = await context.params;
   let event;
   try {
     event = await updateEvent(eventId, parsed.data);

@@ -35,24 +35,19 @@ export function createCompleteUploadHandler<Settings extends CompleteStorageSett
   isAllowedUploadType: (contentType: string, fileName: string) => boolean;
   createPhotoAfterUpload: (input: {
     eventId: string;
+    eventSlug: string;
     originalKey: string;
     originalName: string;
     originalContentType: string;
     originalSizeBytes: number;
-  }) => Promise<unknown>;
+  }) => Promise<unknown | null>;
 }): (request: Request) => Promise<Response> {
   const now = dependencies.now ?? (() => new Date());
   return async (request) => {
     const parsed = completeSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: "上传完成信息无效" }, { status: 400 });
-    const [session, event] = await Promise.all([
-      dependencies.getUploadSession(parsed.data.eventSlug),
-      dependencies.getEventBySlug(parsed.data.eventSlug),
-    ]);
+    const session = await dependencies.getUploadSession(parsed.data.eventSlug);
     if (!session) return NextResponse.json({ error: "上传会话已失效" }, { status: 401 });
-    if (!event || event.id !== session.eventId) {
-      return NextResponse.json({ error: "上传会话与活动不匹配" }, { status: 403 });
-    }
     const input = { ...parsed.data, contentType: parsed.data.contentType.toLowerCase() };
     const receiptValid = verifyUploadReceipt({
       ...input,
@@ -77,6 +72,15 @@ export function createCompleteUploadHandler<Settings extends CompleteStorageSett
       }
       return NextResponse.json({ error: "上传授权已失效" }, { status: 403 });
     }
+    const event = await dependencies.getEventBySlug(input.eventSlug);
+    if (!event || event.id !== session.eventId) {
+      return enqueueAuthenticatedObject(
+        settings.id,
+        input.objectKey,
+        "event unavailable after signed upload",
+        dependencies,
+      );
+    }
     const adapter = dependencies.createAdapter(settings);
     let headResult: unknown;
     try {
@@ -99,13 +103,36 @@ export function createCompleteUploadHandler<Settings extends CompleteStorageSett
 
     const photo = await dependencies.createPhotoAfterUpload({
       eventId: session.eventId,
+      eventSlug: input.eventSlug,
       originalKey: input.objectKey,
       originalName: input.fileName,
       originalContentType: metadata.contentType,
       originalSizeBytes: metadata.sizeBytes,
     });
+    if (!photo) {
+      return enqueueAuthenticatedObject(
+        settings.id,
+        input.objectKey,
+        "event unavailable during upload completion",
+        dependencies,
+      );
+    }
     return NextResponse.json({ photo }, { status: 201 });
   };
+}
+
+async function enqueueAuthenticatedObject(
+  storageSettingsId: string,
+  objectKey: string,
+  safeError: string,
+  dependencies: CleanupEnqueuer,
+): Promise<Response> {
+  try {
+    await dependencies.enqueueRejectedCleanup({ objectKey, storageSettingsId, safeError });
+  } catch {
+    return NextResponse.json({ error: "活动已变更，清理任务入队失败" }, { status: 503 });
+  }
+  return NextResponse.json({ error: "活动已变更，上传文件已进入清理队列" }, { status: 409 });
 }
 
 async function rejectAndClean(

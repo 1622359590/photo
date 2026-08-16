@@ -22,11 +22,10 @@ it("builds and starts the standalone worker under Node 22 without the web-only s
 
   expect(result.stdout).toContain("worker startup smoke ok");
 
-  await execute("pnpm", [
-    "--dir",
-    "apps/worker",
-    "exec",
+  await execute("node", [
+    "--import",
     "tsx",
+    "--input-type=module",
     "-e",
     `import("@team-photo/oss/node").then(({ issueSignedPut }) =>
       issueSignedPut({
@@ -39,7 +38,7 @@ it("builds and starts the standalone worker under Node 22 without the web-only s
       })
     )`,
   ], {
-    cwd: process.cwd(),
+    cwd: `${process.cwd()}/apps/worker`,
     env: { ...process.env, DATABASE_URL: "" },
   });
 

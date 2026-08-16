@@ -14,8 +14,8 @@
   },
   "scripts": {
     "build": "pnpm -r build",
-    "admin:create": "tsx apps/web/src/cli/admin-create.ts",
-    "db:migrate": "tsx packages/db/src/migrate.ts",
+    "admin:create": "node --import tsx apps/web/src/cli/admin-create.ts",
+    "db:migrate": "node --import tsx packages/db/src/migrate.ts",
     "dev": "pnpm --filter @team-photo/web dev",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",

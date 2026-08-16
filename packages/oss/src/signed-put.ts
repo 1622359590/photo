@@ -103,10 +103,11 @@ export async function issueSignedPut(input: IssueSignedPutInput): Promise<{
   headers: Record<string, string>;
   expiresAt: string;
 }> {
-  const { getEventById, getStorageSettings } = await import("@team-photo/db/node");
+  const { getUploadSigningContext } = await import("@team-photo/db/node");
+  const context = await getUploadSigningContext(input.eventId);
   const issuer = createSignedPutIssuer({
-    getEventById,
-    getStorageSettings,
+    getEventById: async () => context.event,
+    getStorageSettings: async () => context.settings,
     async signPut({ objectKey, headers, expiresAt, settings }) {
       const masterKey = masterKeyFromBase64(requiredEnvironment("OSS_MASTER_KEY_B64"));
       const adapter = createOssAdapter({
