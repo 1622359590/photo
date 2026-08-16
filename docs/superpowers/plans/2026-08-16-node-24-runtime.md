@@ -139,10 +139,12 @@ Expected: all commands exit 0; Next.js emits the production route manifest; Work
 - [ ] **Step 4: Run the standalone Worker smoke check**
 
 ```bash
+DATABASE_URL='postgresql://worker:password@127.0.0.1:5432/team_photo' \
+OSS_MASTER_KEY_B64='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' \
 pnpm worker:smoke
 ```
 
-Expected: output contains `worker startup smoke ok` and exits 0.
+Expected: output contains `worker startup smoke ok` and exits 0. These values are isolated smoke-test inputs; production uses the deployment's real `DATABASE_URL` and `OSS_MASTER_KEY_B64`.
 
 - [ ] **Step 5: Audit and publish**
 
