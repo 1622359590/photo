@@ -1,6 +1,6 @@
 # MVP deployment
 
-Use Node.js 22.12–22.x and pnpm 10.15.1. Configure all four runtime variables shown in `.env.example`: `DATABASE_URL`, `OSS_MASTER_KEY_B64`, `APP_ORIGIN`, and `UPLOAD_SESSION_KEY_B64`. Both Base64 keys must be independent canonical encodings of exactly 32 random bytes. Keep them in the deployment secret store; changing either key invalidates encrypted credentials or active upload sessions.
+Use Node.js 22.12–22.x, pnpm 10.15.1, and PostgreSQL 13 or newer. The schema uses PostgreSQL's built-in `gen_random_uuid()` and does not require optional contrib extensions. Configure all four runtime variables shown in `.env.example`: `DATABASE_URL`, `OSS_MASTER_KEY_B64`, `APP_ORIGIN`, and `UPLOAD_SESSION_KEY_B64`. Both Base64 keys must be independent canonical encodings of exactly 32 random bytes. Keep them in the deployment secret store; changing either key invalidates encrypted credentials or active upload sessions.
 
 Apply migrations before starting application processes:
 
